@@ -1,6 +1,7 @@
 // On-screen controls for phones. They press the keys of the keyboard, so the game itself needs to know nothing about them.
 // Shared by both games: table-tennis/src/touch.js and table-tennis-3d/Assets/WebGLTemplates/Full/touch.js are the same file.
 // The page may set window.TOUCH_EXTRA = [[code, label], ...]: keys that are kept behind the "···" button.
+// A game may change them later with window.setTouchExtra(list, label).
 (() => {
   const KEY = { Space: [' ', 32], Escape: ['Escape', 27], ArrowLeft: ['ArrowLeft', 37], ArrowUp: ['ArrowUp', 38], ArrowRight: ['ArrowRight', 39], ArrowDown: ['ArrowDown', 40] };
   const SHORTEST = 50; // ms: a quicker tap could begin and end between two frames and be missed
@@ -140,6 +141,13 @@
     }
   }
 
+  let fill = () => {};
+  window.setTouchExtra = (list, label) => {
+    window.TOUCH_EXTRA = list;
+    window.TOUCH_EXTRA_LABEL = label;
+    fill();
+  };
+
   let shown = false;
   function open() {
     if (shown) return;
@@ -154,11 +162,18 @@
     button(all, 't-smash', '스매시<small>확인 · Space</small>', 'Space');
     button(all, 't-lob', '로브<small>C</small>', 'KeyC');
     const top = make(all, 't-top');
-    if (window.TOUCH_EXTRA) {
-      const more = make(all, 't-more');
-      for (const [code, label] of window.TOUCH_EXTRA) button(more, '', label, code);
-      make(top, 't-key', '···').addEventListener('pointerdown', () => more.classList.toggle('open'));
-    }
+    const more = make(all, 't-more');
+    const toggle = make(top, 't-key');
+    toggle.addEventListener('pointerdown', () => more.classList.toggle('open'));
+    fill = () => {
+      const list = window.TOUCH_EXTRA ?? [];
+      more.replaceChildren();
+      more.classList.remove('open');
+      for (const [code, label] of list) button(more, '', label, code);
+      toggle.textContent = window.TOUCH_EXTRA_LABEL ?? '···';
+      toggle.style.display = list.length ? '' : 'none';
+    };
+    fill();
     button(top, '', '소리', 'KeyM');
     button(top, '', '멈춤', 'KeyP');
     button(top, '', '메뉴', 'Escape');
