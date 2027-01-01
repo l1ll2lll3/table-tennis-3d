@@ -1,6 +1,8 @@
 # 탁구 3D
 
-**바로 하기:** https://l1ll2lll3.github.io/table-tennis-3d/ (컴퓨터 브라우저, 키보드 필요)
+**바로 하기:** https://l1ll2lll3.github.io/table-tennis-3d/
+
+**휴대폰:** 가로로 돌리면 화면 조작판이 나옵니다. 왼쪽 패드를 누르고 있다가 떼면 치고, 오른쪽 버튼이 스매시(메뉴에서는 확인)와 로브입니다.
 
 `../table-tennis`(도트 탁구)의 1인 경기를 Unity 6.6(6000.6.1f1, URP)으로 옮긴 것입니다.
 

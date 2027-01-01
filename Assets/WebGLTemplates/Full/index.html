@@ -2,11 +2,11 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
   <title>탁구 3D</title>
   <style>
     html, body { margin: 0; height: 100%; background: #06070c; overflow: hidden; }
-    canvas { display: block; width: 100vw; height: 100vh; outline: none; }
+    canvas { display: block; width: 100vw; height: 100dvh; outline: none; }
     #load { position: fixed; inset: 0; display: grid; place-content: center; gap: 16px; text-align: center; color: #dfe4ee; font: 600 18px system-ui, sans-serif; background: #06070c; }
     #bar { width: 260px; height: 6px; background: #23283a; border-radius: 3px; overflow: hidden; }
     #fill { width: 0; height: 100%; background: #ffe478; }
@@ -15,6 +15,7 @@
 <body>
   <canvas id="unity-canvas" tabindex="1"></canvas>
   <div id="load"><div id="word">불러오는 중</div><div id="bar"><div id="fill"></div></div></div>
+  <script src="touch.js"></script>
   <script src="Build/{{{ LOADER_FILENAME }}}"></script>
   <script>
     const canvas = document.getElementById('unity-canvas');

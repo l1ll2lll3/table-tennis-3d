@@ -1,5 +1,7 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 namespace TableTennis
 {
@@ -37,8 +39,22 @@ namespace TableTennis
 #if !UNITY_WEBGL
             Application.targetFrameRate = 60; // a browser sets its own pace
 #endif
+            if (Application.isMobilePlatform) Lighten();
             hud.Build();
             OpenMenu();
+        }
+
+        /// <summary>A phone draws the same hall with fewer and coarser shadows.</summary>
+        void Lighten()
+        {
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset p)
+            {
+                p.mainLightShadowmapResolution = 1024;
+                p.msaaSampleCount = 2;
+            }
+            foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+                if (l.type != LightType.Directional) l.shadows = LightShadows.None;
+            view.GetUniversalAdditionalCameraData().antialiasing = AntialiasingMode.None;
         }
 
         void OpenMenu()
