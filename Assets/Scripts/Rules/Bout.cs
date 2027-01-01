@@ -113,6 +113,10 @@ namespace TableTennis
         protected override Shot PickShot(BallState b, double top) =>
             target == Target.Short && top < .3 && random() < Aimed ? Shot.Cut : base.PickShot(b, top);
 
+        protected override Shot Choose(Match match, double top, double spinSide, Shot picked) =>
+            Stops && picked == Shot.Cut ? picked : base.Choose(match, top, spinSide, picked);
+        protected override bool Stops => target == Target.Short;
+
         protected override Order Play(Match match)
         {
             var order = base.Play(match);

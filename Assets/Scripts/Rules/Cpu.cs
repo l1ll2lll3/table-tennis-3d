@@ -17,7 +17,7 @@ namespace TableTennis
             new Level { name = "어려움", reaction = 0.16, speed = 1, smash = 0.75, lob = 0.1, cut = 0.25, corner = 0.8, read = 0.45, spin = 0.9, timing = 0.045, bend = 0.14, slip = 0.01, tempo = 1.45, plan = 0.9, flick = 0.6 },
         };
         /// <summary>For watching two computers play: few mistakes, and every kind of shot gets its turn.</summary>
-        public static readonly Level Showcase = new Level { name = "자동", reaction = 0.16, speed = 1, corner = 0.5, read = 0.5, spin = 0.7, timing = 0.06, bend = 0.25, slip = 0.01, tempo = 1.3, plan = 1, flick = 0.6, variety = true };
+        public static readonly Level Showcase = new Level { name = "자동", reaction = 0.16, speed = 1, smash = 0.8, cut = 0.3, corner = 0.5, read = 0.5, spin = 0.7, timing = 0.06, bend = 0.25, slip = 0.01, tempo = 1.3, plan = 1, flick = 0.6, variety = true };
     }
 
     /// <summary>Whoever gives the orders for one side.</summary>
@@ -71,11 +71,17 @@ namespace TableTennis
             if (match.phase == Phase.Serve) idea = null;
             var meet = match.players[side].meet;
             if (match.phase != Phase.Rally || meet?.flick == null) lean = null;
-            else if (lean == null) lean = random() < level.flick;
+            else if (lean == null) lean = random() < level.flick * (Tuning.Flow ? 0.45 : 1);
             if (match.phase != Phase.Rally || match.canReturn != side) { planned = swung = false; return idle; }
             if (!planned)
             {
                 double spread = TimingOf(match) * (match.ball.pace > 430 ? 1.5 : 1);
+                if (Tuning.Flow)
+                {
+                    spread *= 1 + 0.12 * Math.Min(8, Math.Max(0, match.rally - 1)); // the longer the drives go on, the harder
+                    // Between good players the first hard attack often decides the point, as in the matches this is modelled on.
+                    if (level.timing > 0 && level.timing < 0.09) spread *= 1 + Math.Min(1, Math.Max(0, (match.ball.pace - 320) / 130));
+                }
                 double bell = (random() + random() + random() + random() - 2) * 1.73;
                 error = random() < level.slip ? 0.3 : Math.Min(bell * spread, level.latest);
                 planned = true;
@@ -99,6 +105,7 @@ namespace TableTennis
                 var shot = kind == Shot.Cut ? Any(Shot.Drive, Shot.Drive, Shot.Smash)
                     : kind == Shot.Drive ? Any(Shot.Drive, Shot.Smash)
                     : kind == Shot.Lob ? Any(Shot.Smash, Shot.Drive, Shot.Side) : Any(Shot.Smash, Shot.Drive);
+                if (Tuning.Flow) shot = Shot.Drive; // the third ball is where the drives begin
                 int drawn = Math.Sign(serveOrder.curve != 0 ? serveOrder.curve : serveOrder.x);
                 idea = new Idea { serve = serveOrder, isLong = serveOrder.y * dir > 0, shot = shot, aim = drawn != 0 ? -drawn : Any(-1, 1) };
             }
@@ -112,11 +119,44 @@ namespace TableTennis
         protected virtual Order PickServe(Match match)
         {
             double power = 0.25 + 0.7 * Math.Min(1, level.spin + random() * 0.4);
-            if (level.variety) return NextServe(match, power);
+            if (level.variety && (!Tuning.Flow || random() < 0.3)) return NextServe(match, power);
+            if (Tuning.Flow) return UsualServe(match, power);
             var shot = Any(Shot.Lob, Shot.Drive, Shot.Smash, Shot.Cut);
             int curve = random() < level.bend * 2 ? Either() : 0;
             double x = shot == Shot.Lob ? Either() : PickSide(match);
             return new Order { x = x, curve = curve, y = Either(), shot = shot, power = power };
+        }
+
+        /// <summary>Mostly cut and sidespin, and mostly short. Now and then a fast long one as a surprise.</summary>
+        Order UsualServe(Match match, double power)
+        {
+            double roll = random();
+            int way = Either();
+            if (roll < 0.45) return new Order { x = PickSide(match), y = random() < 0.75 ? -dir : dir, shot = Shot.Cut, power = power };
+            if (roll < 0.9)
+            {
+                bool mixed = random() < level.bend * 2; // sidespin with backspin
+                return new Order { x = way, curve = mixed ? way : 0, y = random() < 0.65 ? -dir : dir, shot = mixed ? Shot.Cut : Shot.Lob, power = power };
+            }
+            return new Order { x = PickSide(match), y = dir, shot = random() < 0.7 ? Shot.Drive : Shot.Smash, power = power };
+        }
+
+        /// <summary>What a player in a hall would do with this ball.</summary>
+        Shot UsualShot(Match match, double top, double spinSide)
+        {
+            var b = match.ball;
+            // Nobody cuts a ball that is up: it is hit, smashed when high enough.
+            if (match.lofted) return CanSmash(b, top) && random() < 0.5 + 0.5 * level.smash ? Shot.Smash : Shot.Drive;
+            if (match.players[1 - side].shot == Shot.Smash && match.rally > 1) return random() < 0.7 ? Shot.Lob : Shot.Drive; // only getting it back counts
+            if (match.rally == 0 && Match.HasGrain(b)) return random() < 0.8 ? Shot.Cut : Shot.Drive; // along the spin
+            if (top < -0.15)
+            {
+                bool near = match.isShort;
+                double cut = (near ? 0.45 : 0.15) + level.cut - 0.15 * Math.Max(0, match.rally - 1); // cut against cut ends soon
+                return random() < cut ? Shot.Cut : Shot.Drive;
+            }
+            if (top > 0.25 && match.rally > 0 && random() < level.cut * 0.5) return Shot.Cut; // takes the pace out of a drive
+            return random() < level.bend * 0.6 ? Shot.Side : Shot.Drive;
         }
 
         sealed class Kind { public string group; public Shot shot; public int curve; public bool isLong; }
@@ -155,17 +195,24 @@ namespace TableTennis
             bool follow = false;
             if (!flick && idea != null && idea.state == Idea.State.Planned && match.rally == 1)
             {
-                follow = idea.shot != Shot.Smash || CanSmash(b, top);
+                follow = Tuning.Flow ? !match.lofted : idea.shot != Shot.Smash || CanSmash(b, top);
                 idea.state = follow ? Idea.State.Kept : Idea.State.Changed;
                 if (follow && level.variety) used[idea.shot.ToString()] = (used.TryGetValue(idea.shot.ToString(), out int n) ? n : 0) + 1;
             }
             var shot = flick ? Shot.Flick : follow ? idea.shot : PickShot(b, top);
+            if (Tuning.Flow && !flick && !follow && !(level.variety && random() < (match.lofted ? 0.03 : 0.1))) shot = Choose(match, top, spinSide, shot);
             double wanted = (shot == Shot.Drive || shot == Shot.Side) && top < 0 ? -top : Tuning.PowerBase + random() * Tuning.PowerRange;
             double power = Math.Min(Tuning.PowerBase + Tuning.PowerRange, Math.Max(Tuning.PowerBase - Tuning.PowerRange, wanted));
             if (level.variety && !follow && !flick && random() < 0.35)
             {
                 var soft = Match.ContactOf(shot, 0.3, top, spinSide, rubber); // now and then a soft touch, where the spin allows it
                 if (soft.pop == 0 && soft.dip == 0) power = 0.3;
+            }
+            if (Tuning.Flow && shot == Shot.Cut && b.top > 0.25) power = Math.Abs(match.players[side].y) < 158 || random() < 0.3 ? 0.35 : 0.9; // near the table short, farther back a chop
+            if (Tuning.Flow && shot == Shot.Cut && Match.HasGrain(b) && !Stops)
+            {
+                swung = true;
+                return new Order { x = -0.5 * Math.Sign(b.side), y = dir * (power - Tuning.PowerBase) / Tuning.PowerRange, shot = shot };
             }
             double shift = Match.ContactOf(shot, power, top, spinSide, rubber).shift;
             double aim = Math.Abs(shift) > 25 ? 0 : follow ? idea.aim : PickSide(match);
@@ -176,6 +223,10 @@ namespace TableTennis
             swung = true;
             return new Order { x = x, curve = curve, y = dir * (power - Tuning.PowerBase) / Tuning.PowerRange, shot = shot };
         }
+
+        /// <summary>picked: what would be played without the usual order of things.</summary>
+        protected virtual Shot Choose(Match match, double top, double spinSide, Shot picked) => UsualShot(match, top, spinSide);
+        protected virtual bool Stops => false; // cuts are meant to stay just behind the net
 
         double Misjudge(double spin, bool odd)
         {

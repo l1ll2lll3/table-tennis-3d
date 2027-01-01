@@ -24,7 +24,7 @@ namespace TableTennis
             new Mode { name = "1인 · 보통", level = 1, about = Strokes + "\n서브도 같은 키예요. C를 누른 채 서브하면 길게 갑니다." },
             new Mode { name = "1인 · 어려움", level = 2, about = Strokes + "\n서브도 같은 키예요. C를 누른 채 서브하면 길게 갑니다." },
             new Mode { name = "육성 · 평소 연습", kind = Kind.Gym, about = "초보 선수를 키워서 시합, 리그전, 대회에 내보냅니다.\nSpace를 누르고 있다가, 고리가 공만큼 작아질 때 떼면 칩니다.\n실력은 이 브라우저에 저장됩니다." },
-            new Mode { name = "자동 (관전)", kind = Kind.Watch, about = "컴퓨터끼리 모든 타법과 서브를 보여 줍니다.\n5점마다 러버를 바꿉니다. C를 누르면 카메라가 바뀝니다." },
+            new Mode { name = "자동 (관전)", kind = Kind.Watch, about = "커트·회전 서브에서 드라이브 싸움까지, 컴퓨터끼리 겨룹니다.\n5점마다 러버를 바꿉니다. C를 누르면 카메라가 바뀝니다." },
             new Mode { name = "스핀 연습", kind = Kind.Drill, about = "고른 서브만 계속 들어옵니다. 숫자 1~9로 고르고, 0은 섞어서 줍니다.\n" + Strokes },
         };
         const int LearnTimes = 5, Guided = 2; // returns to finish the first lesson, and how many of them the ball waits for
@@ -34,10 +34,11 @@ namespace TableTennis
         {
             new (string, Func<MatchEvent, bool>)[]
             {
-                ("드라이브", e => !e.serve && e.shot == Shot.Drive), ("커트", e => !e.serve && e.shot == Shot.Cut), ("횡회전", e => e.shot == Shot.Side),
-                ("휘는 드라이브", e => !e.serve && e.shot == Shot.Drive && e.curve != 0), ("휘는 커트", e => !e.serve && e.shot == Shot.Cut && e.curve != 0),
-                ("로브", e => !e.serve && e.shot == Shot.Lob), ("스매시", e => !e.serve && e.shot == Shot.Smash), ("치키타", e => e.shot == Shot.Flick),
-                ("백핸드", e => e.hand < 0), ("강하게", e => !e.serve && e.power > .75), ("약하게", e => !e.serve && e.power < .45), ("정타", e => e.timing == "perfect"),
+                ("드라이브", e => !e.serve && e.shot == Shot.Drive && !e.lifted && !e.floated), ("커트 드라이브", e => e.lifted),
+                ("커트", e => !e.serve && e.shot == Shot.Cut && !e.pushed && !e.stopped && !e.chopped), ("결대로 푸시", e => e.pushed),
+                ("쑛커트", e => e.stopped), ("쵸크", e => e.chopped), ("치키타", e => e.shot == Shot.Flick), ("스매시", e => !e.serve && e.shot == Shot.Smash),
+                ("로브", e => !e.serve && (e.shot == Shot.Lob || e.floated)), ("횡회전", e => e.shot == Shot.Side),
+                ("휘는 드라이브", e => !e.serve && e.shot == Shot.Drive && e.curve != 0), ("백핸드", e => e.hand < 0),
             },
             new (string, Func<MatchEvent, bool>)[]
             {
@@ -367,7 +368,13 @@ namespace TableTennis
             }
             if (!Coming || (!Learning && returned >= 5)) return;
             double left = match.players[0].meet.at - match.clock;
-            if (!charge.Loading) hud.Say("↑를 누르고 계세요", tooSoon ? "조금 빨랐어요. 고리가 공만 해질 때까지 누르고 있어요" : "", -1);
+            if (!Learning && !charge.Loading && match.IsHigh(match.players[0].meet) && match.ball.top > -.4)
+            {
+                hud.Say(left < .1 ? "지금 Space!" : "뜬 공이에요", left < .1 ? "" : "고리가 공만 해질 때 Space로 스매시", 0);
+                return;
+            }
+            bool grain = !Learning && match.rally == 0 && Match.HasGrain(match.ball), cut = !Learning && match.ball.cut;
+            if (!charge.Loading) hud.Say(grain ? "↓를 누르고 계세요" : "↑를 누르고 계세요", grain ? "회전 서브는 결대로 푸시" : cut ? "커트는 길게 모아서 커트 드라이브" : tooSoon ? "조금 빨랐어요. 고리가 공만 해질 때까지 누르고 있어요" : "", -1);
             else if (left > (Learning && match.scores[0] < Guided ? .02 : .1)) hud.Say("고리가 작아질 때까지…", "", -1);
             else hud.Say("지금 떼세요!", "", 0);
         }
@@ -669,7 +676,9 @@ namespace TableTennis
                 string kind = e.shot == Shot.Drive ? (e.curve != 0 ? "횡상회전" : "탑스핀") : e.shot == Shot.Cut ? (e.curve != 0 ? "횡하회전" : "커트") : e.shot == Shot.Lob ? "횡회전" : "무회전";
                 return $"{(e.isLong ? "긴" : "짧은")} {kind} 서브{arrow}";
             }
-            string name = e.shot == Shot.Side ? "횡회전" : e.shot == Shot.Drive ? "드라이브" : e.shot == Shot.Cut ? "커트" : e.shot == Shot.Lob ? "로브" : e.shot == Shot.Smash ? "스매시!" : "치키타";
+            if (e.floated) return "타이밍이 안 맞아 떴어요!";
+            if (e.pushed || e.stopped || e.chopped) return (e.timing == "perfect" ? "정타! " : "") + (e.pushed ? "결대로 푸시" : e.stopped ? "쑛커트" : "쵸크");
+            string name = e.lifted ? "커트 드라이브" : e.shot == Shot.Side ? "횡회전" : e.shot == Shot.Drive ? "드라이브" : e.shot == Shot.Cut ? "커트" : e.shot == Shot.Lob ? "로브" : e.shot == Shot.Smash ? "스매시!" : "치키타";
             string bent = e.curve != 0 && (e.shot == Shot.Drive || e.shot == Shot.Cut) ? "휘는 " : "";
             string force = e.shot == Shot.Smash ? "" : e.power > .75 ? "강한 " : e.power < .45 ? "약한 " : "";
             string time = e.timing == "perfect" ? "정타! " : e.timing == "early" ? "빠름 · " : e.timing == "late" ? "늦음 · " : e.timing == "stretch" ? "뻗어서 · " : "";

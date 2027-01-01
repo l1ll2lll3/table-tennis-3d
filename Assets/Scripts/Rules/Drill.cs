@@ -12,14 +12,14 @@ namespace TableTennis
         // y: for the far side minus is toward the net, which makes a long serve.
         public static readonly Lesson[] All =
         {
-            Of("짧은 커트", Shot.Cut, 0, 1, "앞으로 나가 강한 드라이브 또는 커트"),
+            Of("짧은 커트", Shot.Cut, 0, 1, "커트, 또는 길게 모아 커트 드라이브"),
             Of("짧은 탑스핀", Shot.Drive, 0, 1, "앞으로 나가 드라이브"),
-            Of("짧은 횡회전 ←", Shot.Lob, -1, 1, "앞으로 나가 왼쪽을 누르고 치기"),
-            Of("짧은 횡회전 →", Shot.Lob, 1, 1, "앞으로 나가 오른쪽을 누르고 치기"),
-            Of("긴 커트", Shot.Cut, 0, -1, "강한 드라이브 또는 커트"),
+            Of("짧은 횡회전 ←", Shot.Lob, -1, 1, "↓로 결대로 푸시, 또는 ↑←로 드라이브"),
+            Of("짧은 횡회전 →", Shot.Lob, 1, 1, "↓로 결대로 푸시, 또는 ↑→로 드라이브"),
+            Of("긴 커트", Shot.Cut, 0, -1, "길게 모아 커트 드라이브, 또는 커트"),
             Of("긴 탑스핀", Shot.Drive, 0, -1, "뒤에서 드라이브, 커트는 뜹니다"),
-            Of("긴 횡회전 ←", Shot.Lob, -1, -1, "왼쪽을 누르고 치기"),
-            Of("긴 횡회전 →", Shot.Lob, 1, -1, "오른쪽을 누르고 치기"),
+            Of("긴 횡회전 ←", Shot.Lob, -1, -1, "↓로 결대로 푸시, 또는 ↑←로 드라이브"),
+            Of("긴 횡회전 →", Shot.Lob, 1, -1, "↓로 결대로 푸시, 또는 ↑→로 드라이브"),
             Of("회전 약한 커트", Shot.Cut, 0, 1, "약한 드라이브, 강하면 아웃", .25),
         };
     }

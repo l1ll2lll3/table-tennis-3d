@@ -22,6 +22,7 @@ namespace TableTennis
         public int side, hand, curve, rally;
         public Shot shot; // on a serve: its kind
         public bool serve, isLong, cut;
+        public bool lifted, pushed, floated, stopped, chopped; // a drive off backspin, a push along the sidespin, a mistimed ball that went up, a drive cut short or chopped
         public double power, x, y, z;
         public string timing, reason;
     }
@@ -80,6 +81,12 @@ namespace TableTennis
 
     public static class Tuning
     {
+        /// <summary>
+        /// Rallies go the way they do in a hall: cut and sidespin serves, a cut or a drive off the cut, a push along the
+        /// sidespin, then drives, until one is mistimed, goes up, and is smashed. Off = exactly the rules of the 2D game.
+        /// </summary>
+        public static bool Flow = true;
+        public const double FloatLate = 0.165; // mistimed by more than this, the ball is simply lost
         public const int WinScore = 11;
         public const double AreaX = 150, AreaNear = 138, AreaFar = 200;
         public const double ServeX = 58, ServeNear = 146, ServeFar = 165, Home = 160;
@@ -120,6 +127,7 @@ namespace TableTennis
         public bool isShort; // the ball that may be hit now is short enough for a chiquita
         public BallState ball;
         public Contact? lastContact;
+        public bool lofted; // the last stroke sent the ball up: a lob, a mistimed drive, a cut that popped up
 
         public Match(Func<double> random, double[] speed, double[] reaction, int bestOf = 1, bool every = false, Rubber[] rubbers = null)
         {
@@ -152,6 +160,7 @@ namespace TableTennis
             isServe = serveBounced = isShort = false;
             ball = new BallState();
             lastContact = null;
+            lofted = false;
             foreach (var p in players) { p.meet = null; p.pressedAt = null; }
             HoldBall();
         }
@@ -291,7 +300,9 @@ namespace TableTennis
             double across = (spot.x - p.x) * dir;
             bool high = IsHigh(spot);
             var shortBall = high ? null : FlickSpot(side, bounced);
-            int hand = p.meet?.hand ?? (across > (high ? -35 : shortBall != null ? Tuning.LeanAcross : -8) ? 1 : -1);
+            // A slow ball on the backhand side leaves time to step around it and attack with the forehand, which opens the other side.
+            bool around = Natural && shortBall == null && Slow;
+            int hand = p.meet?.hand ?? (across > (high ? -35 : around ? -StepAround : shortBall != null ? Tuning.LeanAcross : -8) ? 1 : -1);
             var flick = shortBall != null && hand < 0 ? shortBall : null;
             p.meet = new Meet
             {
@@ -477,6 +488,14 @@ namespace TableTennis
             events.Add(new MatchEvent { type = EventType.Hit, serve = true, side = p.side, shot = p.shot, power = power, isLong = isLong, hand = 1, curve = Math.Sign(b.side), cut = b.cut, x = b.x, y = b.y, z = b.z });
         }
 
+        protected virtual bool Natural => Tuning.Flow;
+        /// <summary>A cut, a push or a ball that went up is on its way, not a drive.</summary>
+        bool Slow => rally > 0 && (ball.cut || lofted || ball.top < 0.15);
+        const double StepAround = 58, Opening = 0.8;
+
+        /// <summary>Sidespin without much else: a soft push that goes where the spin takes it stays low.</summary>
+        public static bool HasGrain(BallState b) => Math.Abs(b.side) > 0.25 && Math.Abs(b.top) < 0.35;
+
         protected virtual void Strike(Player p, Order input, Timed timed, List<MatchEvent> events)
         {
             var b = ball;
@@ -490,19 +509,34 @@ namespace TableTennis
             bool tooLow = smash && b.z - Flight.TableZ < Tuning.SmashHeight;
             double power = input.power > 0 ? input.power : Tuning.PowerBase + Tuning.PowerRange * Clamp(input.y * dir, -1, 1);
             var was = ContactOf(p.shot, power, b.top, b.side, rubbers[p.side], q.forgive);
+            bool lifted = b.cut && p.shot == Shot.Drive;
+            bool pushed = Natural && p.shot == Shot.Cut && !input.stop && HasGrain(b) && (input.x == 0 || Math.Sign(input.x) == -Math.Sign(b.side));
+            bool floated = Natural && timed.grade == "off" && Math.Abs(timed.error) <= Tuning.FloatLate && (p.shot == Shot.Drive || p.shot == Shot.Side) && b.top > 0.2;
+            // Well timed, a cut takes the spin and the speed out of a drive: with little power short behind the net, with much from farther back.
+            bool killed = Natural && p.shot == Shot.Cut && timed.grade != "off" && b.top > 0.25;
+            bool stopped = killed && power < Tuning.PowerBase, chopped = killed && !stopped;
+            if (killed) { was.pop *= timed.grade == "perfect" ? 0 : 0.2; (shotTime, shotDepth) = stopped ? (0.7, 0.42) : (0.92, 0.72); }
+            if (pushed) { was.pop = was.dip = 0; was.shift *= 0.3; (shotTime, shotDepth) = (0.62, 0.76); }
+            if (floated) { was.pop = was.dip = 0; was.shift *= 0.5; }
             lastContact = was;
+            bool opening = Natural && p.shot == Shot.Drive && hand > 0 && power >= Tuning.PowerBase && timed.grade != "off" && Slow; // the first hard ball often decides the point
             double lift = b.cut && (p.shot == Shot.Drive || p.shot == Shot.Side) ? Tuning.LiftTime : 1;
             double bent = input.curve != 0 && p.shot != Shot.Side && !flick ? 1.12 : 1;
             double time = shotTime * bent * lift * Math.Max(0.85, 1 - rally * 0.01)
-                * (p.shot == Shot.Drive ? 1.12 - 0.2 * power : 1) * (1 + was.pop * (passive ? 0.5 : 0)) / rubber.SpeedAt(power) * q.time;
+                * (opening ? Opening : 1) * (p.shot == Shot.Drive ? 1.12 - 0.2 * power : 1) * (1 + was.pop * (passive ? 0.5 : 0)) / rubber.SpeedAt(power) * q.time;
             SetSpin(p.shot, false, power, rubber);
             b.top *= q.spin;
             if (flick) b.side = -dir * 0.6 * power * rubber.SpinAt(power) * q.spin;
             else if (input.curve != 0) b.side = input.curve * (p.shot == Shot.Side ? 0.5 : 0.3) * power * rubber.SpinAt(power) * q.spin;
+            if (killed) b.top = stopped ? -0.3 : Math.Min(b.top, -0.65);
+            if (pushed) { b.top = 0.1; b.side = 0; b.cut = false; }
+            if (floated) { b.top = 0.1; b.side = 0; time = 1.0; }
             Flight.SetSpinVector(b, dir);
             double depth = shotDepth + (random() - 0.5) * q.scatter - q.shorter + was.pop * (passive ? 0.45 : 0.9);
             double targetX = input.x * q.steer + (1 - Math.Abs(input.x)) * b.x * 0.25
                 + (random() - 0.5) * 12 + was.shift + Math.Sign(timed.error) * q.pull * hand * dir;
+            if (pushed) targetX = Clamp(targetX, -60, 60);
+            if (floated) { targetX = Clamp(targetX, -58, 58); depth = 0.66 + (random() - 0.5) * 0.34; }
             double targetY = dir * depth * Flight.TableY;
             Flight.Aim(b, targetX, targetY, time);
             double flight = time;
@@ -511,6 +545,7 @@ namespace TableTennis
                 flight *= 1.06;
                 Flight.Aim(b, targetX, targetY, flight);
             }
+            lofted = floated || p.shot == Shot.Lob || was.pop > 0.1;
             b.pace = Math.Abs(targetY - b.y) / flight;
             if (was.dip > 0) b.vz -= Math.Min(38, was.dip * 170) * b.vy / -b.y;
             if (tooLow) Flight.AimAtNet(b, Flight.TableZ + 5);
@@ -522,7 +557,7 @@ namespace TableTennis
             p.pressedAt = null;
             players[1 - p.side].pressedAt = null;
             Prepare(1 - p.side);
-            events.Add(new MatchEvent { type = EventType.Hit, side = p.side, shot = p.shot, power = power, hand = hand, curve = Math.Sign(b.side), timing = timed.label, cut = b.cut, x = b.x, y = b.y, z = b.z });
+            events.Add(new MatchEvent { type = EventType.Hit, side = p.side, shot = p.shot, power = power, hand = hand, curve = Math.Sign(b.side), timing = timed.label, lifted = lifted, pushed = pushed, floated = floated, stopped = stopped, chopped = chopped, cut = b.cut, x = b.x, y = b.y, z = b.z });
         }
 
         void MoveBall(List<MatchEvent> events)

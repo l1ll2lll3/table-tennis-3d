@@ -45,6 +45,7 @@ namespace TableTennis
     /// </summary>
     public sealed class Practice : Match
     {
+        protected override bool Natural => false; // here every ball is judged by itself
         public const double RallyTime = 45, ReadyTime = .4;
         public const int Sets = 8;
         const double Wide = 56; // how far to the side the returns of a serve come
