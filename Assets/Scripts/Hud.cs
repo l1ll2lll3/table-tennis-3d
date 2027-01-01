@@ -29,11 +29,13 @@ namespace TableTennis
     /// <summary>Score, words, the timing ring and the menu. Built in code, for a screen 1080 high.</summary>
     public sealed class Hud : MonoBehaviour
     {
-        static readonly Color Red = new Color(1, .45f, .40f), Blue = new Color(.45f, .74f, 1), Soft = new Color(1, 1, 1, .72f);
+        static readonly Color Red = Ui.Red, Blue = Ui.Blue, Soft = Ui.Soft;
         RectTransform canvas;
         [Tooltip("Has to hold Korean: a web page cannot use the fonts of the computer.")] public Font font;
         GameObject score, menu;
-        Text points0, points1, games, message, note, hint, choice;
+        public RectTransform Canvas => canvas;
+        Text points0, points1, games, message, note, hint, choice, menuText, name0, name1, count;
+        readonly Panel[] panels = new Panel[2];
         Image serve0, serve1, barBack, bar, flash;
         readonly Text[] shots = new Text[2];
         readonly float[] shotAge = { 9, 9 };
@@ -41,6 +43,7 @@ namespace TableTennis
 
         public void Build()
         {
+            Ui.font = font;
             var o = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler));
             o.transform.SetParent(transform);
             o.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
@@ -59,11 +62,12 @@ namespace TableTennis
             Box(s, Vector2.zero, new Vector2(500, 88), new Color(.04f, .05f, .09f, .82f), .5f);
             Box(s, new Vector2(-247, 0), new Vector2(6, 88), Red, .5f);
             Box(s, new Vector2(247, 0), new Vector2(6, 88), Blue, .5f);
-            Words(s, "나", 28, new Vector2(-195, 0), Red);
-            Words(s, "상대", 28, new Vector2(195, 0), Blue);
+            name0 = Words(s, "나", 28, new Vector2(-195, 0), Red);
+            name1 = Words(s, "상대", 28, new Vector2(195, 0), Blue);
             points0 = Words(s, "0", 60, new Vector2(-85, 0), Color.white);
             points1 = Words(s, "0", 60, new Vector2(85, 0), Color.white);
             games = Words(s, ":", 30, Vector2.zero, Soft);
+            count = Words(s, "", 64, Vector2.zero, Ui.Gold);
             serve0 = Box(s, new Vector2(-142, 0), new Vector2(12, 12), new Color(1, .9f, .45f), .5f);
             serve1 = Box(s, new Vector2(142, 0), new Vector2(12, 12), new Color(1, .9f, .45f), .5f);
 
@@ -77,14 +81,14 @@ namespace TableTennis
             barBack = Box(canvas, Vector2.zero, new Vector2(20, 168), new Color(.04f, .05f, .09f, .8f), .5f);
             bar = Box(barBack.rectTransform, new Vector2(0, -80), new Vector2(12, 160), Color.white, 0);
 
-            menu = new GameObject("Menu", typeof(RectTransform));
-            var m = (RectTransform)menu.transform;
-            m.SetParent(canvas, false);
-            Box(m, Vector2.zero, new Vector2(4000, 2000), new Color(.02f, .03f, .06f, .55f), .5f);
+            for (int i = 0; i < 2; i++) panels[i] = new Panel(canvas, i);
+
+            var m = Ui.Screen(canvas, "Menu", .55f);
+            menu = m.gameObject;
             Words(m, "탁구", 130, new Vector2(0, 376), Color.white);
             choice = Words(m, "", 44, new Vector2(0, 75), new Color(1, .9f, .5f));
-            Words(m, "화살표를 누르고 있으면 회전이 모이고, 떼는 순간 칩니다.\n고리가 공 크기로 줄어들 때 떼세요.\n\n↑ 드라이브     ↓ 커트     ← → 횡회전 (↑ ↓와 함께 눌러도 됩니다)\nSpace 스매시 (빨간 고리) · 치키타 (초록 고리)     C 로브\n서브도 같은 키예요. C를 누른 채 서브하면 길게 갑니다.", 30, new Vector2(0, -160), Soft);
-            Words(m, "Space 시작", 46, new Vector2(0, -360), Color.white);
+            menuText = Words(m, "", 30, new Vector2(0, -160), Soft);
+            Words(m, $"{Ui.Go} 시작", 46, new Vector2(0, -360), Color.white);
         }
 
         Ring Circle()
@@ -94,40 +98,56 @@ namespace TableTennis
             return o.AddComponent<Ring>();
         }
 
-        static Image Box(RectTransform parent, Vector2 at, Vector2 size, Color color, float pivotY)
+        static Image Box(RectTransform parent, Vector2 at, Vector2 size, Color color, float pivotY) => Ui.Box(parent, at, size, color, .5f, pivotY);
+        static Text Words(RectTransform parent, string words, int size, Vector2 at, Color color) => Ui.Words(parent, words, size, at, color);
+
+        /// <summary>Notes at the left or right edge, clear of where a phone has its buttons.</summary>
+        sealed class Panel
         {
-            var o = new GameObject("Box", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-            var r = (RectTransform)o.transform;
-            r.SetParent(parent, false);
-            r.pivot = new Vector2(.5f, pivotY);
-            r.sizeDelta = size;
-            r.anchoredPosition = at;
-            o.GetComponent<Image>().color = color;
-            return o.GetComponent<Image>();
+            readonly GameObject all;
+            readonly Image back;
+            readonly Text title, body;
+
+            public Panel(RectTransform canvas, int side)
+            {
+                var r = Ui.Place(canvas, "Panel", new Vector2(side == 0 ? 24 : -24, -140), side, 1);
+                float edge = side;
+                back = Ui.Box(r, Vector2.zero, new Vector2(Width, 100), new Color(.04f, .05f, .09f, .62f), edge, 1);
+                float left = side == 0 ? 20 : 20 - Width;
+                title = Ui.Words(r, "", 28, new Vector2(left, -14), Ui.Gold, TextAnchor.UpperLeft, Width - 30);
+                body = Ui.Words(r, "", 25, new Vector2(left, -60), Color.white, TextAnchor.UpperLeft, Width - 30);
+                body.lineSpacing = 1.1f;
+                all = r.gameObject;
+                all.SetActive(false);
+            }
+
+            const float Width = 350;
+
+            public void Set(string head, string words)
+            {
+                all.SetActive(head != "");
+                if (head == "" || (title.text == head && body.text == words)) return;
+                title.text = head;
+                body.text = words;
+                back.rectTransform.sizeDelta = new Vector2(Width, 78 + body.preferredHeight);
+            }
         }
 
-        Text Words(RectTransform parent, string words, int size, Vector2 at, Color color)
+        /// <summary>side: 0 left, 1 right. An empty title hides it.</summary>
+        public void Notes(int side, string title, string words) => panels[side].Set(title, words);
+
+        public void Names(string left, string right) { name0.text = left; name1.text = right; }
+
+        public void Menu(string mode, string format, string about)
         {
-            var o = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text), typeof(Shadow));
-            var r = (RectTransform)o.transform;
-            r.SetParent(parent, false);
-            r.anchoredPosition = at;
-            r.sizeDelta = new Vector2(1700, 400);
-            var t = o.GetComponent<Text>();
-            t.font = font; t.fontSize = size; t.color = color; t.text = words;
-            t.alignment = TextAnchor.MiddleCenter;
-            t.lineSpacing = 1.25f;
-            o.GetComponent<Shadow>().effectColor = new Color(0, 0, 0, .6f);
-            o.GetComponent<Shadow>().effectDistance = new Vector2(2, -2);
-            return t;
+            menu.SetActive(true);
+            choice.text = $"←  {mode}  →\n<size=32>{(format == "" ? "" : $"↑ ↓  {format}")}</size>";
+            menuText.text = about;
         }
 
-        public void Menu(bool on, string level, string format)
-        {
-            menu.SetActive(on);
-            score.SetActive(!on);
-            choice.text = $"←  {level}  →\n<size=32>↑ ↓  {format}</size>";
-        }
+        /// <summary>Only the hall, with or without the score.</summary>
+        public void Clear(bool playing) { menu.SetActive(false); score.SetActive(playing); }
+        public void HideScore() => score.SetActive(false);
 
         public void Say(string words, string why, int side)
         {
@@ -136,24 +156,40 @@ namespace TableTennis
             note.text = why;
         }
 
+        /// <summary>Makes room for the strength of both players under the score.</summary>
+        public void Lower(bool on)
+        {
+            message.rectTransform.anchoredPosition = new Vector2(0, on ? 310 : 376);
+            note.rectTransform.anchoredPosition = new Vector2(0, on ? 256 : 322);
+        }
+
         public void Hint(string words) => hint.text = words;
         public void Flash(float much) => flash.color = new Color(1, 1, 1, much);
 
-        public void ShowShot(int side, string words, bool clean, Vector3 at, float near, Camera cam)
+        public void ShowShot(int side, string words, bool clean, Vector3 at, float near, Camera cam, bool above)
         {
             shots[side].text = words;
             shots[side].color = clean ? new Color(1, .9f, .45f) : Color.white;
-            shots[side].rectTransform.anchoredPosition = Screen(at, cam) + (side == 0 ? new Vector2(at.x < near ? -250 : 250, 40) : new Vector2(0, 130));
+            shots[side].rectTransform.anchoredPosition = Screen(at, cam) + (side == 0 && !above ? new Vector2(at.x < near ? -250 : 250, 40) : new Vector2(0, 130));
             shotAge[side] = 0;
         }
 
-        Vector2 Screen(Vector3 world, Camera cam)
+        public void Float(string words, Vector3 at, Camera cam)
+        {
+            shots[0].text = words;
+            shots[0].color = Color.white;
+            shots[0].rectTransform.anchoredPosition = Screen(at, cam);
+            shotAge[0] = 0;
+        }
+
+        public Vector2 Screen(Vector3 world, Camera cam)
         {
             var v = cam.WorldToViewportPoint(world);
             return new Vector2((v.x - .5f) * canvas.rect.width, (v.y - .5f) * canvas.rect.height);
         }
 
-        public void Draw(Match match, Charge charge, bool person, Camera cam, Vector3 body)
+        /// <summary>load: how much spin or strength is gathered, below 0 for none. run: strokes in a row, shown instead of points, or -1.</summary>
+        public void Draw(Match match, bool person, float load, Color loadColor, int run, Camera cam, Vector3 body)
         {
             flash.color = new Color(1, 1, 1, Mathf.MoveTowards(flash.color.a, 0, Time.deltaTime * 1.6f));
             for (int i = 0; i < 2; i++)
@@ -167,18 +203,19 @@ namespace TableTennis
             ring.enabled = flickRing.enabled = false;
             barBack.gameObject.SetActive(false);
             if (match == null) return;
-            points0.text = match.scores[0].ToString();
-            points1.text = match.scores[1].ToString();
-            games.text = match.bestOf > 1 ? $"{match.games[0]} : {match.games[1]}" : ":";
-            serve0.enabled = match.Server == 0;
-            serve1.enabled = match.Server == 1;
+            count.text = run >= 0 ? run.ToString() : "";
+            points0.text = run >= 0 ? "" : match.scores[0].ToString();
+            points1.text = run >= 0 ? "" : match.scores[1].ToString();
+            games.text = run >= 0 ? "" : match.bestOf > 1 ? $"{match.games[0]} : {match.games[1]}" : ":";
+            serve0.enabled = run < 0 && match.Server == 0;
+            serve1.enabled = run < 0 && match.Server == 1;
             if (!person) return;
             Cue(match, cam);
-            if (!charge.Loading) return;
+            if (load < 0) return;
             barBack.gameObject.SetActive(true);
             barBack.rectTransform.anchoredPosition = Screen(body + new Vector3(-.62f, 1.05f, 0), cam);
-            bar.rectTransform.sizeDelta = new Vector2(12, 160 * Mathf.Max(.03f, (float)charge.LevelAt(match.clock)));
-            bar.color = charge.wayY > 0 ? Game.TopColor : charge.wayY < 0 ? Game.CutColor : Game.SideColor;
+            bar.rectTransform.sizeDelta = new Vector2(12, 160 * Mathf.Max(.03f, load));
+            bar.color = loadColor;
         }
 
         /// <summary>Closes on the ball at the moment to hit it.</summary>
@@ -197,7 +234,7 @@ namespace TableTennis
             }
             float left = (float)(meet.at - match.clock);
             if (left > .55f || left < -Tuning.Good) return;
-            bool high = Match.IsHigh(meet);
+            bool high = match.IsHigh(meet);
             Show(ring, Court.At(meet.x, meet.y, meet.z), left, Mathf.Abs(left) <= Tuning.Perfect, high ? new Color(1, .35f, .3f, open ? .3f : alpha) : new Color(1, .89f, .47f, open ? .3f : alpha), cam);
         }
 

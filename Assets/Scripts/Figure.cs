@@ -111,6 +111,7 @@ namespace TableTennis
         Vector3 leftHand;
         Foot right, left;
         float cheer;
+        [System.NonSerialized] public float sink; // 0 to 1: how far into the knees while gathering strength
 
         struct Foot { public Vector3 at, from, to; public float t; }
 
@@ -185,7 +186,7 @@ namespace TableTennis
             }
             else if (meet != null && match.clock >= meet.from)
             {
-                var shot = p.pressedAt != null ? p.shot : loading != Shot.None ? loading : Match.IsHigh(meet) ? Shot.Smash : Shot.Drive;
+                var shot = p.pressedAt != null ? p.shot : loading != Shot.None ? loading : match.IsHigh(meet) ? Shot.Smash : Shot.Drive;
                 var s = Of(shot, flick ? -1 : meet.hand, false);
                 var spot = Local(flick ? Court.At(meet.flick.x, meet.flick.y, meet.flick.z) : Court.At(meet.x, meet.y, meet.z));
                 float soon = (float)((flick ? meet.flickAt : meet.at) - match.clock);
@@ -212,7 +213,7 @@ namespace TableTennis
             now = Pose.Mix(now, want, 1 - Mathf.Exp(-follow * dt));
 
             bool relaxed = match.phase == Phase.Point || match.phase == Phase.Over;
-            float low = relaxed ? .88f : serving ? .80f : sinceHit < .3f ? .84f : .79f;
+            float low = relaxed ? .88f : serving ? .80f : sinceHit < .3f ? .84f : .79f - .11f * sink;
             hip = Mathf.SmoothDamp(hip, low, ref hipSpeed, .12f, 9, Mathf.Max(dt, 1e-4f));
             Step(ref right, V(.30f, 0, -.08f), left, dt);
             Step(ref left, V(-.28f, 0, .12f), right, dt);

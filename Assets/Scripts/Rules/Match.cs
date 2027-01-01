@@ -5,13 +5,15 @@ namespace TableTennis
 {
     public enum Shot { None, Drive, Lob, Smash, Cut, Side, Flick }
     public enum Phase { Serve, Toss, Rally, Point, Over }
-    public enum EventType { Swing, Hit, Bounce, Net, Point, Game, Over }
+    public enum EventType { Swing, Hit, Bounce, Net, Point, Game, Over, Stage, Early }
+    public enum Rubber { Tension, Tacky, Anti }
 
     public struct Order
     {
         public double x, y, power; // power 0 = worked out from y
         public int curve;
         public Shot shot;
+        public bool stop; // a cut that stays just behind the net
     }
 
     public sealed class MatchEvent
@@ -31,6 +33,8 @@ namespace TableTennis
         public int hand;
         public Spot flick; // where a chiquita is possible, or null
         public double flickAt, at, from, standX, standY;
+        public bool handOnly; // nothing but the hand is known yet
+        public bool gone; // the partner in a practice lets it go by
     }
 
     public sealed class Player
@@ -56,6 +60,24 @@ namespace TableTennis
         static readonly Quality Off = new Quality { time = 1.25, steer = 34, scatter = 0.56, spin = 0.6, pull = 30, shorter = 0.06 };
     }
 
+    /// <summary>What a rubber does. grab: how much the incoming spin acts on it. keep: share of it that stays on the ball.</summary>
+    public sealed class RubberKind
+    {
+        public string name;
+        public double hardness, speed, spin, grab, keep;
+        static readonly RubberKind[] all =
+        {
+            new RubberKind { name = "텐션", hardness = 36, speed = 1, spin = 1, grab = 1, keep = 0 },
+            new RubberKind { name = "점착", hardness = 44, speed = .98, spin = 1.2, grab = 1.15, keep = 0 },
+            new RubberKind { name = "안티스핀", hardness = 25, speed = .8, spin = .28, grab = .2, keep = .45 },
+        };
+        public static RubberKind Of(Rubber r) => all[(int)r];
+
+        double Gain(double power) => 1 + .4 * ((hardness - 36) / 8) * (power - Tuning.PowerBase);
+        public double SpeedAt(double power) => speed * (1 + (Gain(power) - 1) / 2);
+        public double SpinAt(double power) => spin * Gain(power);
+    }
+
     public static class Tuning
     {
         public const int WinScore = 11;
@@ -72,13 +94,15 @@ namespace TableTennis
     }
 
     /// <summary>
-    /// Table tennis rules and strokes: a port of src/match.js with automatic feet and tension rubbers on both sides.
+    /// Table tennis rules and strokes: a port of src/match.js with automatic feet.
     /// Side 0 is the near player, side 1 the far one. Knows nothing about Unity, so it can be tested on its own.
     /// </summary>
-    public sealed class Match
+    public class Match
     {
         public readonly int bestOf;
-        readonly Func<double> random;
+        public readonly bool every; // all games are played, even when it is already decided
+        public Rubber[] rubbers;
+        protected readonly Func<double> random;
         readonly double[] speed, reaction;
         public double clock;
         double carry;
@@ -88,28 +112,30 @@ namespace TableTennis
         int firstServer;
         public Player[] players;
         public Phase phase;
-        double pause;
+        protected double pause;
         public double tossTime;
         Order tossOrder;
         public int rally;
         public bool isServe, serveBounced;
+        public bool isShort; // the ball that may be hit now is short enough for a chiquita
         public BallState ball;
         public Contact? lastContact;
 
-        public Match(Func<double> random, double[] speed, double[] reaction, int bestOf = 1)
+        public Match(Func<double> random, double[] speed, double[] reaction, int bestOf = 1, bool every = false, Rubber[] rubbers = null)
         {
-            this.random = random; this.speed = speed; this.reaction = reaction; this.bestOf = bestOf;
+            this.random = random; this.speed = speed; this.reaction = reaction; this.bestOf = bestOf; this.every = every;
+            this.rubbers = rubbers ?? new[] { Rubber.Tension, Rubber.Tension };
             firstServer = random() < 0.5 ? 0 : 1;
             players = new[] { new Player { side = 0, y = HomeY(0) }, new Player { side = 1, y = HomeY(1) } };
             StartPoint();
         }
 
         public static int DirOf(int side) => side == 0 ? 1 : -1;
-        static double Clamp(double v, double lo, double hi) => Math.Min(hi, Math.Max(lo, v));
-        static double HomeY(int side) => -DirOf(side) * Tuning.Home;
+        protected static double Clamp(double v, double lo, double hi) => Math.Min(hi, Math.Max(lo, v));
+        protected static double HomeY(int side) => -DirOf(side) * Tuning.Home;
 
         /// <summary>Two serves each, then one each from 10-10 on.</summary>
-        public int Server
+        public virtual int Server
         {
             get
             {
@@ -118,12 +144,12 @@ namespace TableTennis
             }
         }
 
-        void StartPoint()
+        protected virtual void StartPoint()
         {
             phase = Phase.Serve;
             pause = 0; tossTime = 0; rally = 0;
             lastHitter = null; canReturn = null;
-            isServe = serveBounced = false;
+            isServe = serveBounced = isShort = false;
             ball = new BallState();
             lastContact = null;
             foreach (var p in players) { p.meet = null; p.pressedAt = null; }
@@ -141,7 +167,7 @@ namespace TableTennis
             ball.z = Tuning.TossFrom + up * t - 0.5 * Flight.Gravity * t * t;
         }
 
-        public List<MatchEvent> Update(double dt, Order[] inputs)
+        public virtual List<MatchEvent> Update(double dt, Order[] inputs)
         {
             var events = new List<MatchEvent>();
             if (phase == Phase.Over) return events;
@@ -175,7 +201,7 @@ namespace TableTennis
             events.Add(new MatchEvent { type = EventType.Swing, side = p.side, shot = p.shot });
         }
 
-        void StepOnce(List<MatchEvent> events)
+        protected virtual void StepOnce(List<MatchEvent> events)
         {
             clock += Flight.Step;
             foreach (var p in players) MovePlayer(p);
@@ -188,8 +214,7 @@ namespace TableTennis
                 return;
             }
             if (phase == Phase.Rally)
-                foreach (var p in players)
-                    if (TimingOf(p) is Timed timed) Strike(p, p.order, timed, events);
+                foreach (var p in players) TryHit(p, events);
             MoveBall(events);
             if (phase != Phase.Point) return;
             pause -= Flight.Step;
@@ -207,6 +232,11 @@ namespace TableTennis
                 firstServer = 1 - firstServer;
             }
             StartPoint();
+        }
+
+        protected virtual void TryHit(Player p, List<MatchEvent> events)
+        {
+            if (TimingOf(p) is Timed timed) Strike(p, p.order, timed, events);
         }
 
         void MovePlayer(Player p)
@@ -237,7 +267,7 @@ namespace TableTennis
             p.y = back * Clamp((p.y + y * travel) * back, near, far);
         }
 
-        void Feet(Player p, out double x, out double y)
+        protected virtual void Feet(Player p, out double x, out double y)
         {
             double toX = 0, toY = HomeY(p.side);
             x = y = 0;
@@ -252,7 +282,7 @@ namespace TableTennis
         }
 
         /// <summary>Works out where this side will meet the ball and from which side it is struck.</summary>
-        void Prepare(int side)
+        protected virtual void Prepare(int side)
         {
             var p = players[side];
             int dir = DirOf(side);
@@ -268,7 +298,7 @@ namespace TableTennis
                 x = spot.x, y = spot.y, z = spot.z, time = spot.time, hand = hand,
                 flick = flick, flickAt = flick != null ? clock + flick.time : 0,
                 at = clock + spot.time,
-                from = p.meet?.from ?? clock + reaction[side],
+                from = p.meet != null && !p.meet.handOnly ? p.meet.from : clock + reaction[side],
                 standX = spot.x - hand * dir * Tuning.Stand,
                 standY = spot.y - dir * Tuning.ReachForward,
             };
@@ -303,7 +333,7 @@ namespace TableTennis
             };
         }
 
-        Spot FlickSpot(int side, bool bounced) => rally == 0 || ball.cut ? ShortSpot(ball, side, bounced) : null;
+        protected virtual Spot FlickSpot(int side, bool bounced) => rally == 0 || ball.cut ? ShortSpot(ball, side, bounced) : null;
 
         static Spot ShortSpot(BallState b, int side, bool bounced)
         {
@@ -328,17 +358,20 @@ namespace TableTennis
             return null;
         }
 
-        public static bool IsHigh(Spot meet) => meet.z - Flight.TableZ > Tuning.SmashHeight + 2;
+        public virtual bool IsHigh(Spot meet) => meet.z - Flight.TableZ > Tuning.SmashHeight + 2;
 
         public bool CanFlick(int side) => canReturn == side && players[side].meet?.flick != null
-            && clock <= players[side].meet.flickAt + Tuning.Late * Tuning.FlickShare;
+            && clock <= players[side].meet.flickAt + Tuning.Late * Tuning.FlickShare * EaseOf(players[side], Shot.Flick);
+
+        /// <summary>How much more time than usual this player has to hit the ball well. Practice changes it.</summary>
+        protected virtual double EaseOf(Player p, Shot shot) => 1;
 
         /// <summary>Once the swing meets the ball, how well was it timed? null = no contact now.</summary>
         Timed? TimingOf(Player p)
         {
             if (canReturn != p.side || p.pressedAt == null || p.hasHit) return null;
             bool flick = p.shot == Shot.Flick;
-            double ease = flick ? Tuning.FlickShare : 1;
+            double ease = EaseOf(p, p.shot) * (flick ? Tuning.FlickShare : 1);
             double at = flick ? p.meet.flickAt : p.meet.at;
             if (clock < Math.Max(p.pressedAt.Value + Tuning.Lead, at - Tuning.Hold)) return null;
             double error = p.pressedAt.Value - at;
@@ -353,7 +386,7 @@ namespace TableTennis
         }
 
         /// <summary>What the incoming spin does to a stroke. All 0 when the stroke suits the spin.</summary>
-        public static Contact ContactOf(Shot shot, double power, double top, double side, double forgive = 0)
+        public static Contact ContactOf(Shot shot, double power, double top, double side, Rubber rubber = Rubber.Tension, double forgive = 0)
         {
             double back = Math.Max(0, -top), over = Math.Max(0, top), up;
             double Brush() => back > 0 ? power - back : Math.Max(0, over - power);
@@ -368,12 +401,13 @@ namespace TableTennis
             }
             bool passive = shot == Shot.Cut || shot == Shot.Lob;
             if (passive) up += Math.Abs(side) * 0.4;
-            double free = 0.15 + forgive;
+            double grab = RubberKind.Of(rubber).grab, free = 0.15 + forgive;
+            up *= grab;
             return new Contact
             {
                 pop = Math.Max(0, up - free),
                 dip = Math.Max(0, -up - free),
-                shift = -side * 120 * (passive ? 1 : shot == Shot.Flick ? 0.35 : 1 - power * 0.4),
+                shift = -side * grab * 120 * (passive ? 1 : shot == Shot.Flick ? 0.35 : 1 - power * 0.4),
                 shot = shot, top = top, side = side,
             };
         }
@@ -405,11 +439,12 @@ namespace TableTennis
             }
         }
 
-        void SetSpin(Shot shot, bool serve, double power)
+        void SetSpin(Shot shot, bool serve, double power, RubberKind rubber)
         {
             var (least, added) = SpinOf(shot, serve);
-            ball.top = Clamp(least + added * power, -Tuning.MaxBack, Tuning.MaxTop);
+            ball.top = Clamp((least + added * power) * rubber.SpinAt(power) - ball.top * rubber.keep, -Tuning.MaxBack, Tuning.MaxTop);
             ball.cut = shot == Shot.Cut && ball.top < 0;
+            ball.odd = rubber.keep > 0; // the spin does not match the stroke, so it is hard to read
             ball.side = 0;
         }
 
@@ -422,9 +457,10 @@ namespace TableTennis
                 : p.shot == Shot.Drive ? 0.31 : p.shot == Shot.Cut ? 0.42 : 0.36;
             depth += (random() - 0.5) * 0.06;
             double power = input.power > 0 ? input.power : Tuning.ServePower;
-            SetSpin(p.shot, true, power);
-            if (p.shot == Shot.Lob) b.side = (input.x != 0 ? Math.Sign(input.x) : dir) * Math.Min(Tuning.MaxSide, power);
-            else if (input.curve != 0 && (p.shot == Shot.Drive || p.shot == Shot.Cut)) b.side = input.curve * 0.6 * power;
+            var rubber = RubberKind.Of(rubbers[p.side]);
+            SetSpin(p.shot, true, power, rubber);
+            if (p.shot == Shot.Lob) b.side = (input.x != 0 ? Math.Sign(input.x) : dir) * Math.Min(Tuning.MaxSide, power * rubber.SpinAt(power));
+            else if (input.curve != 0 && (p.shot == Shot.Drive || p.shot == Shot.Cut)) b.side = input.curve * 0.6 * power * rubber.SpinAt(power);
             Flight.SetSpinVector(b, dir);
             double x = input.x * Tuning.Steer * (b.side != 0 ? 0 : 1) + (random() - 0.5) * 12;
             b.pace = 0;
@@ -441,7 +477,7 @@ namespace TableTennis
             events.Add(new MatchEvent { type = EventType.Hit, serve = true, side = p.side, shot = p.shot, power = power, isLong = isLong, hand = 1, curve = Math.Sign(b.side), cut = b.cut, x = b.x, y = b.y, z = b.z });
         }
 
-        void Strike(Player p, Order input, Timed timed, List<MatchEvent> events)
+        protected virtual void Strike(Player p, Order input, Timed timed, List<MatchEvent> events)
         {
             var b = ball;
             int dir = DirOf(p.side);
@@ -449,19 +485,20 @@ namespace TableTennis
             bool flick = p.shot == Shot.Flick, smash = p.shot == Shot.Smash;
             bool passive = p.shot == Shot.Cut || p.shot == Shot.Lob;
             int hand = flick || (b.x - p.x) * dir < 0 ? -1 : 1;
-            var (shotTime, shotDepth) = FlightOf(p.shot);
+            var (shotTime, shotDepth) = p.shot == Shot.Cut && input.stop ? (0.72, 0.38) : FlightOf(p.shot);
+            var rubber = RubberKind.Of(rubbers[p.side]);
             bool tooLow = smash && b.z - Flight.TableZ < Tuning.SmashHeight;
             double power = input.power > 0 ? input.power : Tuning.PowerBase + Tuning.PowerRange * Clamp(input.y * dir, -1, 1);
-            var was = ContactOf(p.shot, power, b.top, b.side, q.forgive);
+            var was = ContactOf(p.shot, power, b.top, b.side, rubbers[p.side], q.forgive);
             lastContact = was;
             double lift = b.cut && (p.shot == Shot.Drive || p.shot == Shot.Side) ? Tuning.LiftTime : 1;
             double bent = input.curve != 0 && p.shot != Shot.Side && !flick ? 1.12 : 1;
             double time = shotTime * bent * lift * Math.Max(0.85, 1 - rally * 0.01)
-                * (p.shot == Shot.Drive ? 1.12 - 0.2 * power : 1) * (1 + was.pop * (passive ? 0.5 : 0)) * q.time;
-            SetSpin(p.shot, false, power);
+                * (p.shot == Shot.Drive ? 1.12 - 0.2 * power : 1) * (1 + was.pop * (passive ? 0.5 : 0)) / rubber.SpeedAt(power) * q.time;
+            SetSpin(p.shot, false, power, rubber);
             b.top *= q.spin;
-            if (flick) b.side = -dir * 0.6 * power * q.spin;
-            else if (input.curve != 0) b.side = input.curve * (p.shot == Shot.Side ? 0.5 : 0.3) * power * q.spin;
+            if (flick) b.side = -dir * 0.6 * power * rubber.SpinAt(power) * q.spin;
+            else if (input.curve != 0) b.side = input.curve * (p.shot == Shot.Side ? 0.5 : 0.3) * power * rubber.SpinAt(power) * q.spin;
             Flight.SetSpinVector(b, dir);
             double depth = shotDepth + (random() - 0.5) * q.scatter - q.shorter + was.pop * (passive ? 0.45 : 0.9);
             double targetX = input.x * q.steer + (1 - Math.Abs(input.x)) * b.x * 0.25
@@ -529,7 +566,7 @@ namespace TableTennis
             if (Math.Abs(b.y) > 300) b.vy = 0;
         }
 
-        void JudgeBounce(int side, List<MatchEvent> events)
+        protected virtual void JudgeBounce(int side, List<MatchEvent> events)
         {
             int hitter = lastHitter.Value, other = 1 - hitter;
             if (isServe && !serveBounced)
@@ -542,6 +579,7 @@ namespace TableTennis
             else
             {
                 canReturn = other;
+                isShort = FlickSpot(other, true) != null;
                 Prepare(other); // a net cord may have changed the path
                 isServe = false;
             }
@@ -553,18 +591,23 @@ namespace TableTennis
             else Score(1 - lastHitter.Value, isServe ? "serve" : "out", events);
         }
 
-        void Score(int side, string reason, List<MatchEvent> events)
+        protected virtual void Score(int side, string reason, List<MatchEvent> events)
         {
             scores[side]++;
             canReturn = null;
             phase = Phase.Point;
             pause = 1.5;
             events.Add(new MatchEvent { type = EventType.Point, side = side, reason = reason, rally = rally });
+            JudgeGame(side, events);
+        }
+
+        protected virtual void JudgeGame(int side, List<MatchEvent> events)
+        {
             if (scores[side] < Tuning.WinScore || scores[side] - scores[1 - side] < 2) return;
             gameWinner = side;
             games[side]++;
             history.Add((int[])scores.Clone());
-            if (games[side] > bestOf / 2.0) winner = side;
+            if (every ? history.Count == bestOf : games[side] > bestOf / 2.0) winner = games[0] > games[1] ? 0 : 1;
             else pause = 3;
             events.Add(new MatchEvent { type = EventType.Game, side = side });
         }

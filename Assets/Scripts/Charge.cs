@@ -14,6 +14,7 @@ namespace TableTennis
         bool spent, ended;
         public int wayX, wayY;
         public bool Loading => since != null;
+        public void Reset() { since = null; count = wayX = wayY = 0; spent = ended = false; }
 
         public double LevelAt(double clock) => since == null ? 0 : Math.Min(1, Math.Max(0, (clock - since.Value - Start) / Full));
 

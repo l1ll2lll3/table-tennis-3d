@@ -1,5 +1,9 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.Controls;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
@@ -10,7 +14,51 @@ namespace TableTennis
     {
         public static readonly Color TopColor = new Color(1, .63f, .30f), CutColor = new Color(.49f, .94f, 1), SideColor = new Color(.84f, .61f, 1), PlainColor = new Color(1, .97f, .88f);
         static readonly int[] Formats = { 1, 3, 5 };
-        static readonly string[] FormatNames = { "단판", "3판 2선승", "5판 3선승" };
+        enum Kind { Solo, Gym, Watch, Drill }
+        sealed class Mode { public string name, about; public Kind kind; public int level; }
+        const string Strokes = "화살표를 누르고 있으면 회전이 모이고, 떼는 순간 칩니다.\n고리가 공 크기로 줄어들 때 떼세요.\n\n↑ 드라이브     ↓ 커트     ← → 횡회전 (↑ ↓와 함께 눌러도 됩니다)\nSpace 스매시 (빨간 고리) · 치키타 (초록 고리)     C 로브\n";
+        const string Serves = "서브도 같은 키예요. C를 누른 채 서브하면 길게 갑니다.";
+        static readonly Mode[] Modes =
+        {
+            new Mode { name = "1인 · 쉬움", level = 0, about = Strokes + Serves },
+            new Mode { name = "1인 · 보통", level = 1, about = Strokes + Serves },
+            new Mode { name = "1인 · 어려움", level = 2, about = Strokes + Serves },
+            new Mode { name = "육성 · 평소 연습", kind = Kind.Gym, about = "초보 선수를 키웁니다. 일주일에 세 번, 동료와 같은 공을 이어 치고\n서브를 넣은 뒤 바로 공격합니다. 시합, 리그전, 대회에도 나갑니다.\n\nSpace를 누르고 있으면 무릎을 굽히고 힘을 모읍니다.\n고리가 공만큼 작아질 때 떼면 칩니다.\n실력은 이 브라우저에 저장됩니다." },
+            new Mode { name = "자동 (관전)", kind = Kind.Watch, about = "컴퓨터끼리 경기합니다. 모든 타법과 서브를 빠짐없이 보여 주고,\n5점마다 러버를 바꿉니다. 나온 기술은 양옆 목록에 노랗게 표시됩니다.\n\n카메라는 2점마다 자리를 옮깁니다. C를 누르면 바로 바뀝니다." },
+            new Mode { name = "스핀 연습", kind = Kind.Drill, about = "공 주는 기계가 고른 서브만 넣습니다. 받아넘기면 성공입니다.\n받을 공은 숫자 키 1~9로 고르고, 0은 섞어서 줍니다.\n\n" + Strokes.Substring(Strokes.IndexOf('↑')) },
+        };
+
+        /// <summary>What the automatic match shows, ticked off as it happens.</summary>
+        static readonly (string name, Func<MatchEvent, bool> test)[][] Features =
+        {
+            new (string, Func<MatchEvent, bool>)[]
+            {
+                ("드라이브", e => !e.serve && e.shot == Shot.Drive), ("커트", e => !e.serve && e.shot == Shot.Cut), ("횡회전", e => e.shot == Shot.Side),
+                ("휘는 드라이브", e => !e.serve && e.shot == Shot.Drive && e.curve != 0), ("휘는 커트", e => !e.serve && e.shot == Shot.Cut && e.curve != 0),
+                ("로브", e => !e.serve && e.shot == Shot.Lob), ("스매시", e => !e.serve && e.shot == Shot.Smash), ("치키타", e => e.shot == Shot.Flick),
+                ("백핸드", e => e.hand < 0), ("강하게", e => !e.serve && e.power > .75), ("약하게", e => !e.serve && e.power < .45), ("정타", e => e.timing == "perfect"),
+            },
+            new (string, Func<MatchEvent, bool>)[]
+            {
+                ("짧은 탑스핀", e => Served(e, Shot.Drive, 0, false)), ("긴 탑스핀", e => Served(e, Shot.Drive, 0, true)),
+                ("짧은 커트", e => Served(e, Shot.Cut, 0, false)), ("긴 커트", e => Served(e, Shot.Cut, 0, true)),
+                ("짧은 횡회전 ←", e => Served(e, Shot.Lob, -1, false)), ("긴 횡회전 ←", e => Served(e, Shot.Lob, -1, true)),
+                ("짧은 횡회전 →", e => Served(e, Shot.Lob, 1, false)), ("긴 횡회전 →", e => Served(e, Shot.Lob, 1, true)),
+                ("짧은 무회전", e => Served(e, Shot.Smash, 0, false)), ("긴 무회전", e => Served(e, Shot.Smash, 0, true)),
+                ("횡상회전", e => e.serve && e.shot == Shot.Drive && e.curve != 0), ("횡하회전", e => e.serve && e.shot == Shot.Cut && e.curve != 0),
+            },
+        };
+        static bool Served(MatchEvent e, Shot shot, int curve, bool isLong) => e.serve && e.shot == shot && e.curve == curve && e.isLong == isLong;
+
+        /// <summary>Where the automatic match is seen from, what it looks at, and how wide.</summary>
+        static readonly (Vector3 from, Vector3 to, float fov)[] Views =
+        {
+            (new Vector3(.9f, 2.5f, -4.9f), new Vector3(0, .78f, .1f), 38),
+            (new Vector3(3.5f, 1.7f, 0), new Vector3(0, 1.22f, 0), 64),
+            (new Vector3(-3.1f, 1.25f, -3.9f), new Vector3(0, .9f, .3f), 40),
+            (new Vector3(-.9f, 2.6f, 4.9f), new Vector3(0, .78f, -.1f), 38),
+            (new Vector3(3.2f, 3.3f, -3.4f), new Vector3(0, .7f, .1f), 42),
+        };
 
         public Figure near, far;
         public Transform ball, net;
@@ -20,19 +68,32 @@ namespace TableTennis
         public Hud hud;
         public Sounds sounds;
 
-        [Tooltip("Both sides are played by the computer.")] public bool watch;
-        [Range(0, 2)] public int level;
+        [Range(0, 5)] public int mode = 1;
         [Range(0, 2)] public int format;
 
         public Match Current => match;
+        public Career career;
+        public readonly Func<double> random = new System.Random().NextDouble;
+        public GymScreen gym;
+        public ClubScreen club;
+        public BoutScreen plan;
+
         Match match;
-        Cpu cpu, stand;
+        IMind nearMind, farMind;
         readonly Charge charge = new Charge();
         readonly Order[] orders = new Order[2];
-        float tempo = 1, freeze, shake, netSway, zoom;
-        bool started, paused;
+        readonly HashSet<string> shown = new HashSet<string>();
+        float tempo = 1, freeze, shake, netSway, zoom, overTime;
+        bool started, paused, fast;
+        int seat, seatPoints;
+        string nearName = "나", farName = "상대";
         Vector3 eye;
         const float Fov = 38;
+
+        Kind Playing => Modes[mode].kind;
+        bool Watching => started && nearMind != null;
+        Practice Training => started ? match as Practice : null;
+        Bout Bout => started ? match as Bout : null;
 
         void Start()
         {
@@ -41,6 +102,10 @@ namespace TableTennis
 #endif
             if (Application.isMobilePlatform) Lighten();
             hud.Build();
+            career = Page.Load(random);
+            plan = new BoutScreen(hud.Canvas);
+            gym = new GymScreen(this, hud.Canvas);
+            club = new ClubScreen(this, hud.Canvas);
             OpenMenu();
         }
 
@@ -57,63 +122,265 @@ namespace TableTennis
             view.GetUniversalAdditionalCameraData().antialiasing = AntialiasingMode.None;
         }
 
-        void OpenMenu()
+        /// <summary>Behind every menu two computers play on.</summary>
+        void ToHall()
         {
-            started = paused = false;
-            NewMatch(Level.All[1]);
+            started = paused = fast = false;
+            gym.Close();
+            club.Close();
+            plan.Close();
+            hud.Clear(false);
             hud.Say("", "", -1);
             hud.Hint("");
+            hud.Notes(0, "", "");
+            hud.Notes(1, "", "");
+            Page.Keys("", "");
+            Demo();
+        }
+
+        void Demo()
+        {
+            var l = Level.All[1];
+            Use(new Match(random, new[] { l.speed, l.speed }, new[] { l.reaction, l.reaction }), new Cpu(0, l, random), new Cpu(1, l, random), 1.3);
+        }
+
+        void Use(Match m, IMind a, IMind b, double speed)
+        {
+            match = m; nearMind = a; farMind = b; tempo = (float)speed;
+            near.Place(match.players[0]);
+            far.Place(match.players[1]);
+            near.sink = 0;
+            trail.Clear();
+            freeze = overTime = 0;
+        }
+
+        public void OpenMenu()
+        {
+            ToHall();
             ShowMenu();
         }
 
-        void ShowMenu() => hud.Menu(true, "1인 · " + Level.All[level].name, FormatNames[format]);
-
-        void NewMatch(Level mine)
+        void ShowMenu()
         {
-            var theirs = Level.All[level];
-            var random = new System.Random();
-            bool alone = watch || !started;
-            match = new Match(random.NextDouble, new[] { alone ? mine.speed : 1, theirs.speed }, new[] { alone ? mine.reaction : .12, theirs.reaction }, Formats[format]);
-            cpu = new Cpu(1, theirs, random.NextDouble);
-            stand = new Cpu(0, mine, random.NextDouble);
-            tempo = (float)theirs.tempo;
-            near.Place(match.players[0]);
-            far.Place(match.players[1]);
-            trail.Clear();
-            freeze = 0;
+            var m = Modes[mode];
+            hud.Menu(m.name, m.kind == Kind.Solo || m.kind == Kind.Watch ? Ui.Format(Formats[format], false) : "", m.about);
+        }
+
+        public void OpenGym(DayResult result = null)
+        {
+            ToHall();
+            gym.Show(result);
+            Page.Keys("···", "KeyN=N 새 선수");
+        }
+
+        public void OpenClub(bool league, DayResult result = null)
+        {
+            ToHall();
+            club.Show(league, result);
+        }
+
+        void OpenPlan(NextMatch next)
+        {
+            ToHall();
+            plan.Show(career, next);
+        }
+
+        public void NewCareer()
+        {
+            career = new Career(random);
+            Page.Save(career);
+        }
+
+        void Play(Match m, IMind a, IMind b, double speed, string left, string right)
+        {
+            gym.Close();
+            club.Close();
+            plan.Close();
+            charge.Reset();
+            Use(m, a, b, speed);
+            started = true;
+            paused = fast = false;
+            nearName = left; farName = right;
+            hud.Names(left, right);
+            hud.Lower(m is Bout);
+            Page.Keys("", "");
+            hud.Clear(true);
+            hud.Say("", "", -1);
         }
 
         public void Begin()
         {
-            started = true;
-            paused = false;
-            NewMatch(Level.All[level]);
-            hud.Menu(false, "", "");
-            hud.Say("", "", -1);
+            var m = Modes[mode];
+            if (m.kind == Kind.Gym) { OpenGym(); return; }
+            if (m.kind == Kind.Drill)
+            {
+                Play(new Drill(random), null, new Feeder(), 1.1, "성공", "실패");
+                Page.Keys("받을 공", string.Join("|", Lesson.All.Select((l, n) => $"Digit{n + 1}={n + 1} {l.name}")) + "|Digit0=0 섞어서");
+                return;
+            }
+            bool watch = m.kind == Kind.Watch;
+            var theirs = watch ? Level.Showcase : Level.All[m.level];
+            var used = new Dictionary<string, int>(); // the two automatic players take turns through the same list
+            // The automatic match has to show all three rubbers, so the two never start with the same one.
+            var made = new Match(random, new[] { watch ? theirs.speed : 1, theirs.speed }, new[] { watch ? theirs.reaction : .12, theirs.reaction }, Formats[format], false,
+                new[] { Rubber.Tension, watch ? Rubber.Tacky : Rubber.Tension });
+            Play(made, watch ? new Cpu(0, theirs, random, used) : null, new Cpu(1, theirs, random, used), theirs.tempo, watch ? "빨강" : "나", watch ? "파랑" : "상대");
+            shown.Clear();
+            seat = seatPoints = 0;
+        }
+
+        public void StartPractice()
+        {
+            Play(career.NewPractice(gym.PickedStroke, gym.PickedPartner), null, null, 1, "성공", "실패");
+        }
+
+        void StartBout()
+        {
+            var b = plan.Start(random);
+            Play(b, null, null, 1.35, "나", b.rival.name);
+            Page.Keys("작전", "KeyT=작전 시간|KeyR=끝까지 맡기기");
+        }
+
+        /// <summary>A match of the trained player is over, and counts.</summary>
+        void FinishBout()
+        {
+            var b = Bout;
+            if (plan.fixedMatch != null) { OpenClub(club.IsLeague, club.Finish(b)); return; }
+            var day = career.Finish(b);
+            Page.Save(career);
+            OpenGym(day);
+        }
+
+        void LeaveBout()
+        {
+            if (plan.fixedMatch != null) OpenClub(club.IsLeague);
+            else OpenGym();
         }
 
         void Update()
         {
             var k = Keyboard.current;
-            if (k != null) Commands(k);
-            float dt = Mathf.Min(Time.deltaTime, .1f) * tempo;
-            if (paused) dt = 0;
-            else if (freeze > 0) { freeze -= Time.deltaTime; dt = 0; }
-            bool person = started && !watch;
-            if (dt > 0)
+            bool moved = k != null && Commands(k, ReadPress(k)); // the key that opens a screen means nothing on it yet
+            if ((gym.Open || club.Open) && club.Work())
             {
-                orders[0] = person ? charge.Read(match, ReadKeys(k)) : stand.Think(match, dt);
-                orders[1] = cpu.Think(match, dt);
-                foreach (var e in match.Update(dt, orders)) Handle(e);
-                if (!started && match.phase == Phase.Over) NewMatch(Level.All[1]);
-                var loading = !person || !charge.Loading ? Shot.None : charge.wayY > 0 ? Shot.Drive : charge.wayY < 0 ? Shot.Cut : Shot.Side;
-                near.Follow(match, dt, loading);
-                far.Follow(match, dt, Shot.None);
-                DrawBall(dt);
+                if (club.Open && club.IsLeague) club.Draw();
+                if (gym.Open) gym.Draw();
             }
+            float dt = Mathf.Min(Time.deltaTime, .1f) * tempo;
+            if (paused || moved) dt = 0;
+            else if (freeze > 0) { freeze -= Time.deltaTime; dt = 0; }
+            bool person = started && !Watching && Bout == null;
+            if (dt > 0) Advance(k, dt, person);
             MoveCamera();
-            hud.Draw(started ? match : null, charge, person, view, near.pelvis.position - Vector3.up * .8f);
-            if (started && !paused) hud.Hint(match.phase == Phase.Over ? "Space 다시 하기 · Esc 메뉴" : person && match.phase == Phase.Serve && match.Server == 0 ? "내 서브 · 화살표를 눌렀다 떼세요 (C를 함께 누르면 긴 서브)" : match.rally >= 5 && match.phase == Phase.Rally ? $"랠리 {match.rally}" : "");
+            Show(person);
+        }
+
+        void Advance(Keyboard k, float dt, bool person)
+        {
+            var loading = Shot.None;
+            if (Training is Practice p)
+            {
+                dt *= (float)p.Tempo;
+                orders[0] = p.Read(ReadTaps(k, true), ReadTaps(k, false));
+                orders[1] = new Order();
+                foreach (var e in p.Update(dt, orders)) Handle(e);
+                near.sink = Mathf.MoveTowards(near.sink, p.ready ? (float)p.Strength : 0, dt * 6);
+                if (p.ready && p.stage == Practice.Stage.Rally) loading = p.stroke.shot;
+                if (p.phase == Phase.Over)
+                {
+                    var day = career.Finish(p);
+                    Page.Save(career);
+                    OpenGym(day);
+                    return;
+                }
+            }
+            else if (Bout is Bout b)
+            {
+                foreach (var e in b.Play(dt)) Handle(e);
+            }
+            else
+            {
+                orders[0] = nearMind != null ? nearMind.Think(match, dt) : charge.Read(match, ReadKeys(k));
+                orders[1] = farMind.Think(match, dt);
+                foreach (var e in match.Update(dt, orders)) Handle(e);
+                if (!started && match.phase == Phase.Over) Demo();
+                if (person && charge.Loading) loading = charge.wayY > 0 ? Shot.Drive : charge.wayY < 0 ? Shot.Cut : Shot.Side;
+            }
+            near.Follow(match, dt, loading);
+            far.Follow(match, dt, Shot.None);
+            DrawBall(dt);
+        }
+
+        /// <summary>Everything that is written over the picture.</summary>
+        void Show(bool person)
+        {
+            var p = Training;
+            float load = -1;
+            var color = Ui.Gold;
+            if (p != null) { if (p.ready) load = (float)p.Strength; }
+            else if (person && charge.Loading)
+            {
+                load = (float)charge.LevelAt(match.clock);
+                color = charge.wayY > 0 ? TopColor : charge.wayY < 0 ? CutColor : SideColor;
+            }
+            hud.Draw(started ? match : null, person, load, color, p != null && p.stage == Practice.Stage.Rally ? p.streak : -1, view, near.pelvis.position - Vector3.up * .8f);
+            plan.Draw(Bout, hud, view);
+            if (!started) return;
+            if (p != null) PracticeNotes(p);
+            if (Bout is Bout b)
+            {
+                hud.Notes(0, b.choosing || b.phase == Phase.Over ? "" : "노리는 곳", plan.Aim);
+                if (b.choosing) hud.Say("", "", -1);
+            }
+            if (match is Drill d) DrillNotes(d);
+            if (Watching) WatchNotes();
+            if (paused) return;
+            hud.Hint(match.phase == Phase.Over ? (Bout != null ? $"{Ui.Go} 계속" : $"{Ui.Go} 다시 하기 · {Ui.Back} 메뉴")
+                : Bout is Bout run ? (run.choosing ? "" : $"{Ui.Go}를 누르고 있으면 빨리 보기 · {Ui.Back} 그만두기")
+                : p != null ? (p.stage == Practice.Stage.Rally ? $"{p.stroke.name} 이어 치기" : $"서브 후 공격 {Mathf.Min(Practice.Sets, p.results.Count + 1)} / {Practice.Sets}") + $" · {Ui.Back} 그만두기"
+                : match is Drill drill ? $"{drill.lesson.name} · {drill.lesson.tip}"
+                : Watching ? IdeaLine()
+                : match.phase == Phase.Serve && match.Server == 0 ? "내 서브 · 화살표를 눌렀다 떼세요 (C를 함께 누르면 긴 서브)"
+                : match.rally >= 5 && match.phase == Phase.Rally ? $"랠리 {match.rally}" : "");
+        }
+
+        void PracticeNotes(Practice p)
+        {
+            if (p.stage == Practice.Stage.Rally)
+            {
+                hud.Notes(0, "이어 치기", $"{Ui.Go} 또는 {(p.stroke.shot == Shot.Cut ? "↓" : "↑")}를\n누르고 있으면 무릎을\n굽히고 힘을 모아요.\n\n고리가 공만큼\n작아질 때 떼세요!");
+                hud.Notes(1, p.partner.name, $"남은 시간  {Mathf.Max(0, Mathf.CeilToInt((float)p.left))}초\n오늘 최고  {p.best}번\n모두  {p.hits}번");
+                return;
+            }
+            string Mark(int way) => p.expect == way ? "  ◀" : "";
+            if (p.phase == Phase.Serve || p.phase == Phase.Toss) hud.Notes(0, "① 서브 고르기", string.Join("\n", Practice.ServeArrows.Select((a, n) => $"{a}  {Practice.ServeNames[n].Split(' ')[0]}")) + "\n\n동료가 어디로 받을지\n생각하고 고르세요.");
+            else hud.Notes(0, p.comes != 0 ? "③ 공격!" : "② 어디로 올까?", $"←  왼쪽{Mark(-1)}\n→  오른쪽{Mark(1)}\n{Ui.Go}  공격\n\n미리 옮긴 뒤 {Ui.Go}를\n누르고 기다렸다가\n떼세요. 틀리면 바로\n반대쪽!");
+            hud.Notes(1, $"{p.partner.name}의 버릇", string.Join("\n", Practice.ServeArrows.Select((a, n) => p.seen[n * 2] + p.seen[n * 2 + 1] > 0 ? $"{a}  왼쪽 {p.seen[n * 2]} · 오른쪽 {p.seen[n * 2 + 1]}" : $"{a}  모름")) + "\n\n서브마다 공이\n돌아온 쪽");
+        }
+
+        void DrillNotes(Drill d)
+        {
+            string Line(int key, string name, bool on) => on ? Ui.Hex(Ui.Gold, $"{key}  {name}") : $"{key}  {name}";
+            hud.Notes(1, "받을 공", string.Join("\n", Lesson.All.Select((l, n) => Line(n + 1, l.name, d.choice == n))) + "\n" + Line(0, "섞어서", d.choice == null));
+        }
+
+        void WatchNotes()
+        {
+            for (int side = 0; side < 2; side++)
+                hud.Notes(side, side == 0 ? "타법" : "서브", string.Join("\n", Features[side].Select(f => shown.Contains(f.name) ? Ui.Hex(Ui.Gold, f.name) : Ui.Hex(new Color(.62f, .65f, .72f), f.name))));
+        }
+
+        /// <summary>What the server has in mind, for those watching.</summary>
+        string IdeaLine()
+        {
+            string rubbers = $"빨강 {RubberKind.Of(match.rubbers[0]).name} · 파랑 {RubberKind.Of(match.rubbers[1]).name}";
+            var idea = (match.Server == 0 ? nearMind : farMind) is Cpu c ? c.idea : null;
+            if (idea == null || match.phase == Phase.Point) return $"{rubbers} · C 카메라";
+            string attack = $"{(idea.aim < 0 ? "왼쪽" : "오른쪽")}으로 {(idea.shot == Shot.Drive ? "드라이브" : idea.shot == Shot.Smash ? "스매시" : "횡회전")}", name = match.Server == 0 ? "빨강" : "파랑";
+            if (idea.state == Idea.State.Kept) return $"{name}: 구상대로 {attack}!";
+            if (idea.state == Idea.State.Changed) return $"{name}: 공이 낮아 스매시 대신 다른 공격";
+            var s = idea.serve;
+            return $"{name}의 구상: {ShotName(new MatchEvent { serve = true, shot = s.shot, isLong = idea.isLong, curve = s.shot == Shot.Lob ? Math.Sign(s.x) : s.curve })}, 이어서 {attack}";
         }
 
         static Keys ReadKeys(Keyboard k)
@@ -127,26 +394,111 @@ namespace TableTennis
             };
         }
 
-        void Commands(Keyboard k)
+        static Press ReadPress(Keyboard k)
+        {
+            var p = new Press
+            {
+                left = k.leftArrowKey.wasPressedThisFrame || k.aKey.wasPressedThisFrame, right = k.rightArrowKey.wasPressedThisFrame || k.dKey.wasPressedThisFrame,
+                up = k.upArrowKey.wasPressedThisFrame || k.wKey.wasPressedThisFrame, down = k.downArrowKey.wasPressedThisFrame || k.sKey.wasPressedThisFrame,
+                go = k.spaceKey.wasPressedThisFrame || k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame, back = k.escapeKey.wasPressedThisFrame,
+                fresh = k.nKey.wasPressedThisFrame, pause = k.tKey.wasPressedThisFrame, leave = k.rKey.wasPressedThisFrame, view = k.cKey.wasPressedThisFrame, digit = -1,
+            };
+            var digits = new[] { k.digit0Key, k.digit1Key, k.digit2Key, k.digit3Key, k.digit4Key, k.digit5Key, k.digit6Key, k.digit7Key, k.digit8Key, k.digit9Key };
+            for (int n = 0; n < 10; n++) if (digits[n].wasPressedThisFrame) p.digit = n;
+            return p;
+        }
+
+        static Taps ReadTaps(Keyboard k, bool pressed)
+        {
+            if (k == null) return new Taps();
+            bool On(ButtonControl a, ButtonControl b) => pressed ? a.wasPressedThisFrame || b.wasPressedThisFrame : a.isPressed || b.isPressed;
+            return new Taps { left = On(k.leftArrowKey, k.aKey), right = On(k.rightArrowKey, k.dKey), up = On(k.upArrowKey, k.wKey), down = On(k.downArrowKey, k.sKey), hit = On(k.spaceKey, k.enterKey) };
+        }
+
+        /// <summary>True when another screen or match has begun.</summary>
+        bool Commands(Keyboard k, Press p)
         {
             if (k.mKey.wasPressedThisFrame) AudioListener.volume = AudioListener.volume > 0 ? 0 : 1;
-            bool go = k.spaceKey.wasPressedThisFrame || k.enterKey.wasPressedThisFrame;
+            if (gym.Open)
+            {
+                switch (gym.Update(p))
+                {
+                    case GymScreen.Choice.Leave: OpenMenu(); return true;
+                    case GymScreen.Choice.Practise: StartPractice(); return true;
+                    case GymScreen.Choice.Bout: OpenPlan(null); return true;
+                    case GymScreen.Choice.League: OpenClub(true); return true;
+                    case GymScreen.Choice.Open: OpenClub(false); return true;
+                }
+                return false;
+            }
+            if (plan.Open)
+            {
+                if (p.back) LeaveBout();
+                else if (plan.Update(p)) StartBout();
+                else return false;
+                return true;
+            }
+            if (club.Open)
+            {
+                var next = club.Update(p, out bool leave);
+                if (leave) OpenGym(club.day);
+                else if (next != null) OpenPlan(next);
+                else return false;
+                return true;
+            }
             if (!started)
             {
-                int across = (k.rightArrowKey.wasPressedThisFrame ? 1 : 0) - (k.leftArrowKey.wasPressedThisFrame ? 1 : 0);
-                int down = (k.downArrowKey.wasPressedThisFrame ? 1 : 0) - (k.upArrowKey.wasPressedThisFrame ? 1 : 0);
-                level = (level + across + 3) % 3;
-                format = (format + down + 3) % 3;
-                if (across != 0 || down != 0) ShowMenu();
-                if (go) Begin();
+                mode = (mode + p.Across + Modes.Length) % Modes.Length;
+                format = (format + p.Down + 3) % 3;
+                if (p.Across != 0 || p.Down != 0) ShowMenu();
+                if (p.go) Begin();
+                return p.go;
             }
-            else if (k.escapeKey.wasPressedThisFrame) OpenMenu();
-            else if (match.phase == Phase.Over) { if (go) Begin(); }
-            else if (k.pKey.wasPressedThisFrame)
+            bool over = match.phase == Phase.Over;
+            if (p.back || (over && p.go))
+            {
+                // Given up, a match does not count. A finished one does.
+                if (Bout != null) { if (over) FinishBout(); else LeaveBout(); }
+                else if (Training != null) OpenGym();
+                else if (p.back) OpenMenu();
+                else Begin();
+                return true;
+            }
+            if (over)
+            {
+                overTime += Time.deltaTime;
+                if (Watching && overTime > 5) { Begin(); return true; }
+                return false;
+            }
+            if (k.pKey.wasPressedThisFrame)
             {
                 paused = !paused;
                 hud.Say(paused ? "일시정지" : "", "", -1);
             }
+            if (paused) return false;
+            if (match is Drill d && p.digit >= 0) d.Choose(p.digit == 0 ? (int?)null : p.digit - 1);
+            if (Watching)
+            {
+                int points = (match.scores[0] + match.scores[1]) / 2 + match.history.Count * 50;
+                if (p.view || (points != seatPoints && match.phase == Phase.Serve)) { seat = (seat + 1) % Views.Length; seatPoints = points; }
+            }
+            if (Bout is Bout b)
+            {
+                if (b.choosing)
+                {
+                    fast = false;
+                    if (plan.Choose(b, p)) hud.Say("", "", -1);
+                    if (b.phase == Phase.Over) Handle(new MatchEvent { type = EventType.Over, side = b.winner.Value }); // left to the player
+                }
+                else
+                {
+                    // The press that picked the target does not count: it has to be let go first.
+                    if (p.go) fast = true;
+                    if (!k.spaceKey.isPressed && !k.enterKey.isPressed) fast = false;
+                }
+                tempo = fast ? 3.4f : 1.35f;
+            }
+            return false;
         }
 
         void Handle(MatchEvent e)
@@ -169,7 +521,8 @@ namespace TableTennis
                     }
                     if (!started) break;
                     hud.Say("", "", -1);
-                    hud.ShowShot(e.side, ShotName(e), clean, at, near.pelvis.position.x, view);
+                    if (Watching) foreach (var f in Features[0].Concat(Features[1])) if (f.test(e)) shown.Add(f.name);
+                    hud.ShowShot(e.side, ShotName(e), clean, at, near.pelvis.position.x, view, Watching);
                     break;
                 case EventType.Bounce:
                     sounds.Bounce(at);
@@ -180,9 +533,22 @@ namespace TableTennis
                     sounds.Net();
                     netSway = 1;
                     break;
+                case EventType.Early:
+                    hud.Float("너무 일찍 뗐어요", near.head.position + Vector3.up * .2f, view);
+                    break;
+                case EventType.Stage:
+                    hud.Say("좋아요, 이제 서브 후 공격!", "", -1);
+                    break;
                 case EventType.Point:
                     if (!started) break;
-                    hud.Say($"{Reason(e.reason)} {(e.side == 0 ? "내" : "상대")} 득점", Why(e.reason), e.side);
+                    if (Training is Practice p) hud.Say(Reason(e.reason) + (p.stage == Practice.Stage.Rally ? $" {p.broke}번 이었어요" : ""), Why(e.reason), e.side);
+                    else if (match is Drill) hud.Say(Reason(e.reason), Why(e.reason), e.side);
+                    else hud.Say($"{Reason(e.reason)} {Whose(e.side)} 득점", Why(e.reason), e.side);
+                    if (Watching && (match.scores[0] + match.scores[1]) % 5 == 0 && match.winner == null)
+                    {
+                        match.rubbers = match.rubbers.Select(r => (Rubber)(((int)r + 1) % 3)).ToArray();
+                        hud.Say($"{Reason(e.reason)} {Whose(e.side)} 득점", "두 선수가 러버를 바꿉니다", e.side);
+                    }
                     sounds.Point(e.side == 0);
                     if (e.rally >= 5) sounds.Applause(Mathf.Min(.5f, .15f + e.rally * .025f));
                     if (e.rally >= 3) (e.side == 0 ? near : far).Cheer();
@@ -190,12 +556,12 @@ namespace TableTennis
                 case EventType.Game:
                     if (!started) break;
                     var s = match.history[match.history.Count - 1];
-                    hud.Say($"{(e.side == 0 ? "내가" : "상대가")} {match.history.Count}게임을 땄어요  {s[0]} : {s[1]}", "", e.side);
+                    hud.Say($"{(nearName != "나" ? Whose(e.side) + "이" : e.side == 0 ? "내가" : farName == "상대" ? "상대가" : farName + "님이")} {match.history.Count}게임을 땄어요  {s[0]} : {s[1]}", "", e.side);
                     sounds.Applause(.5f);
                     break;
                 case EventType.Over:
                     if (!started) break;
-                    hud.Say(e.side == 0 ? "승리!" : "졌어요", $"{match.games[0]} : {match.games[1]}", e.side);
+                    hud.Say(Watching ? $"{Whose(e.side)} 승리!" : e.side == 0 ? "승리!" : "졌어요", string.Join(" · ", match.history.Select(Ui.Games)), e.side);
                     (e.side == 0 ? near : far).Cheer();
                     sounds.Win();
                     sounds.Applause(.6f);
@@ -203,15 +569,18 @@ namespace TableTennis
             }
         }
 
-        static string Reason(string reason) => reason == "net" ? "네트!" : reason == "out" ? "아웃!" : reason == "double" ? "투 바운드!" : reason == "missed" ? "받지 못했어요!" : "서브 실수!";
+        string Whose(int side) => side == 1 ? farName : nearName == "나" ? "내" : nearName;
+
+        static string Reason(string reason) => reason == "good" ? "성공!" : reason == "high" ? "공이 떴어요!" : reason == "weak" ? "넘어갔지만 약해요" : reason == "partner" ? "동료가 놓쳤어요"
+            : reason == "held" ? "떼지 않았어요!" : reason == "net" ? "네트!" : reason == "out" ? "아웃!" : reason == "double" ? "투 바운드!" : reason == "missed" ? "받지 못했어요!" : "서브 실수!";
 
         /// <summary>Why the last return went wrong, when spin was the cause.</summary>
         string Why(string reason)
         {
             if (!(match.lastContact is Contact was)) return "";
             if (reason == "net") return was.dip > 0 ? "커트 회전에 눌려 걸렸어요 · 더 강하게" : "";
-            if (reason != "out") return "";
-            if (Mathf.Abs((float)was.shift) > 45) return "횡회전에 옆으로 밀렸어요 · 휜 쪽을 누르고 치기";
+            if (reason != "out" && reason != "high") return "";
+            if (reason == "out" && Mathf.Abs((float)was.shift) > 45) return "횡회전에 옆으로 밀렸어요 · 휜 쪽을 누르고 치기";
             if (was.pop == 0) return "";
             if (was.top < 0) return "약한 커트를 너무 세게 걸었어요 · 더 약하게";
             return was.top > .1 ? "탑회전에 공이 떴어요 · 드라이브로 눌러 치기" : "횡회전에 공이 떴어요 · 드라이브로 치기";
@@ -259,9 +628,15 @@ namespace TableTennis
         {
             shake = Mathf.MoveTowards(shake, 0, Time.deltaTime * 5);
             zoom = Mathf.MoveTowards(zoom, 0, Time.deltaTime * 2.5f);
-            float x = near.pelvis.position.x;
+            float x = near.pelvis.position.x, fov = Fov;
             Vector3 want, look;
-            if (started)
+            if (Watching)
+            {
+                (want, look, fov) = Views[seat];
+                float sway = Time.time * .25f;
+                want += new Vector3(Mathf.Sin(sway) * .12f, Mathf.Sin(sway * .7f) * .05f, 0);
+            }
+            else if (started)
             {
                 want = new Vector3(x * .45f, 3.0f, -4.75f);
                 look = new Vector3(x * .15f, .72f, .1f);
@@ -272,11 +647,12 @@ namespace TableTennis
                 want = new Vector3(Mathf.Sin(a) * 4.9f, 1.9f, -Mathf.Cos(a) * 4.9f);
                 look = new Vector3(0, .95f, 0);
             }
-            eye = eye == Vector3.zero || (eye - want).magnitude > 3 ? want : Vector3.Lerp(eye, want, 1 - Mathf.Exp(-5 * Time.deltaTime));
+            bool cut = eye == Vector3.zero || (eye - want).magnitude > (Watching ? .6f : 3);
+            eye = cut ? want : Vector3.Lerp(eye, want, 1 - Mathf.Exp(-5 * Time.deltaTime));
             var jolt = new Vector3(Mathf.PerlinNoise(Time.time * 32, 0) - .5f, Mathf.PerlinNoise(0, Time.time * 32) - .5f, 0) * (shake * shake * .07f);
             view.transform.position = eye + jolt;
             view.transform.LookAt(look + jolt * .5f);
-            view.fieldOfView = Fov - 2.2f * Mathf.SmoothStep(0, 1, zoom);
+            view.fieldOfView = fov - 2.2f * Mathf.SmoothStep(0, 1, zoom);
         }
     }
 }
