@@ -41,6 +41,7 @@ public static class Setup
         Ball(game);
         game.sounds = new GameObject("Sounds").AddComponent<Sounds>();
         game.hud = new GameObject("Hud").AddComponent<Hud>();
+        game.hud.font = AssetDatabase.LoadAssetAtPath<Font>("Assets/Art/Fonts/NanumGothic-Bold.ttf");
         var cam = new GameObject("Camera") { tag = "MainCamera" };
         game.view = cam.AddComponent<Camera>();
         cam.AddComponent<AudioListener>();

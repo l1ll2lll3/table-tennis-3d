@@ -31,7 +31,7 @@ namespace TableTennis
     {
         static readonly Color Red = new Color(1, .45f, .40f), Blue = new Color(.45f, .74f, 1), Soft = new Color(1, 1, 1, .72f);
         RectTransform canvas;
-        Font font;
+        [Tooltip("Has to hold Korean: a web page cannot use the fonts of the computer.")] public Font font;
         GameObject score, menu;
         Text points0, points1, games, message, note, hint, choice;
         Image serve0, serve1, barBack, bar, flash;
@@ -41,7 +41,6 @@ namespace TableTennis
 
         public void Build()
         {
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Arial" }, 48);
             var o = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler));
             o.transform.SetParent(transform);
             o.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
@@ -115,7 +114,7 @@ namespace TableTennis
             r.anchoredPosition = at;
             r.sizeDelta = new Vector2(1700, 400);
             var t = o.GetComponent<Text>();
-            t.font = font; t.fontSize = size; t.fontStyle = FontStyle.Bold; t.color = color; t.text = words;
+            t.font = font; t.fontSize = size; t.color = color; t.text = words;
             t.alignment = TextAnchor.MiddleCenter;
             t.lineSpacing = 1.25f;
             o.GetComponent<Shadow>().effectColor = new Color(0, 0, 0, .6f);

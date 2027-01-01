@@ -1,5 +1,7 @@
 # 탁구 3D
 
+**바로 하기:** https://l1ll2lll3.github.io/table-tennis-3d/ (컴퓨터 브라우저, 키보드 필요)
+
 `../table-tennis`(도트 탁구)의 1인 경기를 Unity 6.6(6000.6.1f1, URP)으로 옮긴 것입니다.
 
 ## 실행
@@ -12,6 +14,10 @@ Unity Hub에서 이 폴더를 열고 `Assets/Main.unity`를 연 뒤 ▶를 누�
 | Space | 스매시(빨간 고리), 치키타(초록 고리) | 무회전 |
 | C | 로브 | 누른 채 서브하면 긴 서브 |
 | P · M · Esc | 일시정지 · 소리 · 메뉴 | |
+
+## 웹에 올리기
+
+메뉴 `Table Tennis/Build Web`이 `Build/web`을 만듭니다. 그 안의 파일을 `gh-pages` 브랜치에 올리면 위 주소에 나옵니다.
 
 ## 구조
 
@@ -30,3 +36,7 @@ Unity Hub에서 이 폴더를 열고 `Assets/Main.unity`를 연 뒤 ▶를 누�
 ## 아직 없는 것
 
 연습, 선수 키우기, 리그전, 대회, 2인, 러버 고르기(양쪽 모두 텐션).
+
+## 글꼴
+
+나눔고딕 Bold, SIL Open Font License (`Assets/Art/Fonts/OFL.txt`).

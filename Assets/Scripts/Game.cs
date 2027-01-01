@@ -34,7 +34,9 @@ namespace TableTennis
 
         void Start()
         {
-            Application.targetFrameRate = 60;
+#if !UNITY_WEBGL
+            Application.targetFrameRate = 60; // a browser sets its own pace
+#endif
             hud.Build();
             OpenMenu();
         }
