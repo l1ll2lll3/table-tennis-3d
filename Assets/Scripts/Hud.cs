@@ -1,4 +1,6 @@
+using System.Linq;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace TableTennis
@@ -34,12 +36,14 @@ namespace TableTennis
         [Tooltip("Has to hold Korean: a web page cannot use the fonts of the computer.")] public Font font;
         GameObject score, menu;
         public RectTransform Canvas => canvas;
-        Text points0, points1, games, message, note, hint, choice, menuText, name0, name1, count;
+        Text points0, points1, games, message, note, hint, formatText, menuText, name0, name1, count;
         readonly Panel[] panels = new Panel[2];
         Image serve0, serve1, barBack, bar, flash;
         readonly Text[] shots = new Text[2];
         readonly float[] shotAge = { 9, 9 };
         Ring ring, flickRing;
+        Text[] rows;
+        Image rowBack;
 
         public void Build()
         {
@@ -83,12 +87,16 @@ namespace TableTennis
 
             for (int i = 0; i < 2; i++) panels[i] = new Panel(canvas, i);
 
-            var m = Ui.Screen(canvas, "Menu", .55f);
+            var m = Ui.Screen(canvas, "Menu", .68f);
             menu = m.gameObject;
-            Words(m, "탁구", 130, new Vector2(0, 376), Color.white);
-            choice = Words(m, "", 44, new Vector2(0, 75), new Color(1, .9f, .5f));
-            menuText = Words(m, "", 30, new Vector2(0, -160), Soft);
-            Words(m, $"{Ui.Go} 시작", 46, new Vector2(0, -360), Color.white);
+            Words(m, "탁구", 90, new Vector2(0, 450), Color.white);
+            rowBack = Box(m, Vector2.zero, new Vector2(620, RowHeight), new Color(1, .89f, .47f, .2f), .5f);
+            formatText = Words(m, "", 32, new Vector2(0, -268), new Color(1, .9f, .5f));
+            menuText = Words(m, "", 29, new Vector2(0, -165), Color.white);
+            Box(m, StartAt, StartSize, new Color(1, .89f, .47f, .95f), .5f);
+            var go = Words(m, "시작", 46, StartAt, new Color(.1f, .1f, .16f));
+            go.GetComponent<Shadow>().enabled = false;
+            Words(m, Application.isMobilePlatform ? "화면을 눌러서 고르고 시작하세요" : "마우스로 누르거나, ↑ ↓로 고르고 Space", 25, new Vector2(0, -450), Soft);
         }
 
         Ring Circle()
@@ -138,15 +146,47 @@ namespace TableTennis
 
         public void Names(string left, string right) { name0.text = left; name1.text = right; }
 
-        public void Menu(string mode, string format, string about)
+        const float RowHeight = 62, RowTop = 345;
+        static readonly Vector2 StartAt = new Vector2(0, -362), StartSize = new Vector2(360, 92);
+        static float RowAt(int n) => RowTop - n * RowHeight;
+
+        public void Menu(string[] names, int on, string format, string about)
         {
             menu.SetActive(true);
-            choice.text = $"←  {mode}  →\n<size=32>{(format == "" ? "" : $"↑ ↓  {format}")}</size>";
+            rows ??= names.Select((x, n) => Words((RectTransform)menu.transform, x, 36, new Vector2(0, RowAt(n)), Color.white)).ToArray();
+            for (int n = 0; n < rows.Length; n++) rows[n].color = n == on ? Ui.Gold : Color.white;
+            rowBack.rectTransform.anchoredPosition = new Vector2(0, RowAt(on));
+            formatText.text = format == "" ? "" : $"◀  {format}  ▶";
             menuText.text = about;
         }
 
+        /// <summary>A click or a touch in this frame, measured from the middle of a screen 1080 high.</summary>
+        public static bool Tapped(out Vector2 at)
+        {
+            at = Vector2.zero;
+            var p = Pointer.current;
+            if (p == null || !p.press.wasPressedThisFrame) return false;
+            at = (p.position.ReadValue() - new Vector2(UnityEngine.Screen.width, UnityEngine.Screen.height) / 2) * (1080f / UnityEngine.Screen.height);
+            return true;
+        }
+
+        /// <summary>What was clicked in the menu: a row, a turn of the format, or (true) the start button.</summary>
+        public bool Pointed(int count, ref int row, ref int turn)
+        {
+            if (!Tapped(out var at)) return false;
+            if (Mathf.Abs(at.x) < 310)
+                for (int n = 0; n < count; n++) if (Mathf.Abs(at.y - RowAt(n)) <= RowHeight / 2) row = n;
+            if (Mathf.Abs(at.y + 268) < 36 && Mathf.Abs(at.x) < 260) turn = at.x < 0 ? -1 : 1;
+            return Mathf.Abs(at.x - StartAt.x) < StartSize.x / 2 && Mathf.Abs(at.y - StartAt.y) < StartSize.y / 2;
+        }
+
         /// <summary>Only the hall, with or without the score.</summary>
-        public void Clear(bool playing) { menu.SetActive(false); score.SetActive(playing); }
+        public void Clear(bool playing)
+        {
+            menu.SetActive(false);
+            score.SetActive(playing);
+            foreach (var s in shots) s.text = "";
+        }
         public void HideScore() => score.SetActive(false);
 
         public void Say(string words, string why, int side)

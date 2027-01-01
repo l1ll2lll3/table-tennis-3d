@@ -14,23 +14,31 @@ namespace TableTennis
         [DllImport("__Internal")] static extern void PageSave(string key, string text);
         [DllImport("__Internal")] static extern string PageLoad(string key);
         [DllImport("__Internal")] static extern void PageKeys(string label, string list);
-        static void Write(string text) => PageSave(Key, text);
-        static string Read() => PageLoad(Key);
+        static void Write(string key, string text) => PageSave(key, text);
+        static string Read(string key) => PageLoad(key);
         static void Offer(string label, string list) => PageKeys(label, list);
 #else
-        static void Write(string text) { PlayerPrefs.SetString(Key, text); PlayerPrefs.Save(); }
-        static string Read() => PlayerPrefs.GetString(Key, "");
+        static void Write(string key, string text) { PlayerPrefs.SetString(key, text); PlayerPrefs.Save(); }
+        static string Read(string key) => PlayerPrefs.GetString(key, "");
         static void Offer(string label, string list) { }
 #endif
         static string offered;
+        static bool? learned;
 
-        public static void Save(Career career) => Write(JsonUtility.ToJson(career.data));
+        /// <summary>Whether the first lesson was finished on this device.</summary>
+        public static bool Learned
+        {
+            get => learned ??= Read(Key + "-learned") != "";
+            set { if (value && !Learned) { learned = true; Write(Key + "-learned", "1"); } }
+        }
+
+        public static void Save(Career career) => Write(Key, JsonUtility.ToJson(career.data));
 
         public static Career Load(Func<double> random)
         {
             try
             {
-                string text = Read();
+                string text = Read(Key);
                 var data = string.IsNullOrEmpty(text) ? null : JsonUtility.FromJson<CareerData>(text);
                 if (data != null && data.Usable) return new Career(random, data);
             }
