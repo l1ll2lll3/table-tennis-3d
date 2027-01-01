@@ -1,0 +1,572 @@
+using System;
+using System.Collections.Generic;
+
+namespace TableTennis
+{
+    public enum Shot { None, Drive, Lob, Smash, Cut, Side, Flick }
+    public enum Phase { Serve, Toss, Rally, Point, Over }
+    public enum EventType { Swing, Hit, Bounce, Net, Point, Game, Over }
+
+    public struct Order
+    {
+        public double x, y, power; // power 0 = worked out from y
+        public int curve;
+        public Shot shot;
+    }
+
+    public sealed class MatchEvent
+    {
+        public EventType type;
+        public int side, hand, curve, rally;
+        public Shot shot; // on a serve: its kind
+        public bool serve, isLong, cut;
+        public double power, x, y, z;
+        public string timing, reason;
+    }
+
+    public class Spot { public double x, y, z, time; }
+
+    public sealed class Meet : Spot
+    {
+        public int hand;
+        public Spot flick; // where a chiquita is possible, or null
+        public double flickAt, at, from, standX, standY;
+    }
+
+    public sealed class Player
+    {
+        public int side;
+        public double x, y;
+        public bool moving, hasHit;
+        public double? swingTime, pressedAt;
+        public Shot shot = Shot.Drive;
+        public Meet meet;
+        public Order order;
+    }
+
+    public struct Contact { public double pop, dip, shift, top, side; public Shot shot; }
+    public struct Timed { public string grade, label; public double error; }
+
+    sealed class Quality
+    {
+        public double time, steer, scatter, spin, forgive, pull, shorter;
+        public static Quality Of(string grade) => grade == "perfect" ? Perfect : grade == "good" ? Good : Off;
+        static readonly Quality Perfect = new Quality { time = 0.88, steer = 62, scatter = 0.05, spin = 1.1, forgive = 0.1 };
+        static readonly Quality Good = new Quality { time = 1, steer = 48, scatter = 0.1, spin = 1 };
+        static readonly Quality Off = new Quality { time = 1.25, steer = 34, scatter = 0.56, spin = 0.6, pull = 30, shorter = 0.06 };
+    }
+
+    public static class Tuning
+    {
+        public const int WinScore = 11;
+        public const double AreaX = 150, AreaNear = 138, AreaFar = 200;
+        public const double ServeX = 58, ServeNear = 146, ServeFar = 165, Home = 160;
+        public const double SwingLength = 0.3;
+        public const double TossTime = 0.62, TossFrom = 27, TossStrike = 40;
+        public const double FeetSpeed = 150, Stand = 22, Reach = 47, Stretch = 32, ReachForward = 16;
+        public const double Perfect = 0.05, Good = 0.115, Late = 0.19, Lead = 0.03, Hold = 0.12, FlickShare = 0.8;
+        public const double LeanNear = 50, LeanFar = 108, LeanRise = 0.7, LeanAcross = 40;
+        public const double PowerBase = 0.6, PowerRange = 0.35, ServePower = 0.85;
+        public const double MaxTop = 1.1, MaxBack = 1, MaxSide = 0.95;
+        public const double SmashHeight = 14, Steer = 50, LiftTime = 1.15;
+    }
+
+    /// <summary>
+    /// Table tennis rules and strokes: a port of src/match.js with automatic feet and tension rubbers on both sides.
+    /// Side 0 is the near player, side 1 the far one. Knows nothing about Unity, so it can be tested on its own.
+    /// </summary>
+    public sealed class Match
+    {
+        public readonly int bestOf;
+        readonly Func<double> random;
+        readonly double[] speed, reaction;
+        public double clock;
+        double carry;
+        public int[] scores = { 0, 0 }, games = { 0, 0 };
+        public List<int[]> history = new List<int[]>();
+        public int? gameWinner, winner, lastHitter, canReturn;
+        int firstServer;
+        public Player[] players;
+        public Phase phase;
+        double pause;
+        public double tossTime;
+        Order tossOrder;
+        public int rally;
+        public bool isServe, serveBounced;
+        public BallState ball;
+        public Contact? lastContact;
+
+        public Match(Func<double> random, double[] speed, double[] reaction, int bestOf = 1)
+        {
+            this.random = random; this.speed = speed; this.reaction = reaction; this.bestOf = bestOf;
+            firstServer = random() < 0.5 ? 0 : 1;
+            players = new[] { new Player { side = 0, y = HomeY(0) }, new Player { side = 1, y = HomeY(1) } };
+            StartPoint();
+        }
+
+        public static int DirOf(int side) => side == 0 ? 1 : -1;
+        static double Clamp(double v, double lo, double hi) => Math.Min(hi, Math.Max(lo, v));
+        static double HomeY(int side) => -DirOf(side) * Tuning.Home;
+
+        /// <summary>Two serves each, then one each from 10-10 on.</summary>
+        public int Server
+        {
+            get
+            {
+                int total = scores[0] + scores[1];
+                return (firstServer + (total >= (Tuning.WinScore - 1) * 2 ? total : total / 2)) % 2;
+            }
+        }
+
+        void StartPoint()
+        {
+            phase = Phase.Serve;
+            pause = 0; tossTime = 0; rally = 0;
+            lastHitter = null; canReturn = null;
+            isServe = serveBounced = false;
+            ball = new BallState();
+            lastContact = null;
+            foreach (var p in players) { p.meet = null; p.pressedAt = null; }
+            HoldBall();
+        }
+
+        void HoldBall()
+        {
+            var p = players[Server];
+            int dir = DirOf(Server);
+            double t = tossTime, time = Tuning.TossTime;
+            double up = (Tuning.TossStrike - Tuning.TossFrom) / time + 0.5 * Flight.Gravity * time;
+            ball.x = p.x + dir * (9 + 3 * t / time);
+            ball.y = p.y + dir * 14;
+            ball.z = Tuning.TossFrom + up * t - 0.5 * Flight.Gravity * t * t;
+        }
+
+        public List<MatchEvent> Update(double dt, Order[] inputs)
+        {
+            var events = new List<MatchEvent>();
+            if (phase == Phase.Over) return events;
+            foreach (var p in players)
+                if (inputs[p.side].shot != Shot.None) PressSwing(p, inputs[p.side], events);
+            carry += Math.Min(dt, 0.1);
+            while (carry >= Flight.Step) { carry -= Flight.Step; StepOnce(events); }
+            return events;
+        }
+
+        void PressSwing(Player p, Order input, List<MatchEvent> events)
+        {
+            if (p.swingTime != null || phase == Phase.Point || phase == Phase.Toss) return;
+            if (phase == Phase.Serve && p.side != Server) return;
+            if (phase == Phase.Rally)
+            {
+                if (canReturn != p.side || p.pressedAt != null) return;
+                p.pressedAt = clock;
+                p.order = input;
+            }
+            p.shot = input.shot;
+            if (phase == Phase.Serve)
+            {
+                phase = Phase.Toss;
+                tossTime = 0;
+                tossOrder = input;
+                return;
+            }
+            p.swingTime = 0;
+            p.hasHit = false;
+            events.Add(new MatchEvent { type = EventType.Swing, side = p.side, shot = p.shot });
+        }
+
+        void StepOnce(List<MatchEvent> events)
+        {
+            clock += Flight.Step;
+            foreach (var p in players) MovePlayer(p);
+            if (phase == Phase.Serve) { HoldBall(); return; }
+            if (phase == Phase.Toss)
+            {
+                tossTime = Math.Min(Tuning.TossTime, tossTime + Flight.Step);
+                HoldBall();
+                if (tossTime >= Tuning.TossTime) Serve(players[Server], tossOrder, events);
+                return;
+            }
+            if (phase == Phase.Rally)
+                foreach (var p in players)
+                    if (TimingOf(p) is Timed timed) Strike(p, p.order, timed, events);
+            MoveBall(events);
+            if (phase != Phase.Point) return;
+            pause -= Flight.Step;
+            if (pause > 0) return;
+            if (winner != null)
+            {
+                phase = Phase.Over;
+                events.Add(new MatchEvent { type = EventType.Over, side = winner.Value });
+                return;
+            }
+            if (gameWinner != null)
+            {
+                gameWinner = null;
+                scores = new[] { 0, 0 };
+                firstServer = 1 - firstServer;
+            }
+            StartPoint();
+        }
+
+        void MovePlayer(Player p)
+        {
+            if (p.swingTime != null)
+            {
+                p.swingTime += Flight.Step;
+                if (p.swingTime >= Tuning.SwingLength) p.swingTime = null;
+            }
+            double x = 0, y = 0;
+            if (phase == Phase.Point)
+            {
+                if (winner == null && pause < 1.2)
+                {
+                    x = Clamp(-p.x / 4, -1, 1);
+                    y = Clamp((HomeY(p.side) - p.y) / 4, -1, 1);
+                }
+            }
+            else if (!(phase == Phase.Toss && p.side == Server)) Feet(p, out x, out y);
+            double length = Math.Max(1, Flight.Hypot(x, y));
+            p.moving = Flight.Hypot(x, y) > 0.1;
+            bool serving = (phase == Phase.Serve || phase == Phase.Toss) && p.side == Server;
+            double ax = serving ? Tuning.ServeX : Tuning.AreaX;
+            double near = serving ? Tuning.ServeNear : Tuning.AreaNear, far = serving ? Tuning.ServeFar : Tuning.AreaFar;
+            int back = -DirOf(p.side);
+            double travel = Tuning.FeetSpeed * speed[p.side] * Flight.Step / length;
+            p.x = Clamp(p.x + x * travel, -ax, ax);
+            p.y = back * Clamp((p.y + y * travel) * back, near, far);
+        }
+
+        void Feet(Player p, out double x, out double y)
+        {
+            double toX = 0, toY = HomeY(p.side);
+            x = y = 0;
+            if (phase == Phase.Rally && lastHitter != p.side)
+            {
+                if (p.meet == null || clock < p.meet.from) return;
+                toX = p.meet.standX;
+                toY = p.meet.standY;
+            }
+            x = Clamp((toX - p.x) / 6, -1, 1);
+            y = Clamp((toY - p.y) / 6, -1, 1);
+        }
+
+        /// <summary>Works out where this side will meet the ball and from which side it is struck.</summary>
+        void Prepare(int side)
+        {
+            var p = players[side];
+            int dir = DirOf(side);
+            bool bounced = canReturn == side;
+            var spot = Intercept(ball, side, bounced, isServe);
+            double across = (spot.x - p.x) * dir;
+            bool high = IsHigh(spot);
+            var shortBall = high ? null : FlickSpot(side, bounced);
+            int hand = p.meet?.hand ?? (across > (high ? -35 : shortBall != null ? Tuning.LeanAcross : -8) ? 1 : -1);
+            var flick = shortBall != null && hand < 0 ? shortBall : null;
+            p.meet = new Meet
+            {
+                x = spot.x, y = spot.y, z = spot.z, time = spot.time, hand = hand,
+                flick = flick, flickAt = flick != null ? clock + flick.time : 0,
+                at = clock + spot.time,
+                from = p.meet?.from ?? clock + reaction[side],
+                standX = spot.x - hand * dir * Tuning.Stand,
+                standY = spot.y - dir * Tuning.ReachForward,
+            };
+        }
+
+        static Spot Intercept(BallState b, int side, bool landed, bool isServe)
+        {
+            var at = b.Copy();
+            double least = Flight.TableY - (b.cut || isServe ? 20 : 4);
+            double Wanted() => Math.Min(Tuning.AreaFar + 10, Math.Max(least, Math.Abs(at.y) + Math.Abs(at.vy) * 0.24));
+            double depth = landed ? Wanted() : double.PositiveInfinity;
+            int n = 0;
+            for (; n < 3 / Flight.Step && Math.Abs(at.y) < depth; n++)
+            {
+                bool above = at.z >= Flight.Contact;
+                Flight.Fly(at);
+                if (above && at.z < Flight.Contact && Flight.OverTable(at))
+                {
+                    if (landed) break;
+                    landed = true;
+                    Flight.Bounce(at);
+                    depth = Wanted();
+                }
+                else if (at.z < 8) break;
+            }
+            return new Spot
+            {
+                x = at.x,
+                y = -DirOf(side) * Math.Max(95, Math.Abs(at.y) - (Math.Abs(at.y) < depth ? 8 : 0)),
+                z = at.z,
+                time = n * Flight.Step,
+            };
+        }
+
+        Spot FlickSpot(int side, bool bounced) => rally == 0 || ball.cut ? ShortSpot(ball, side, bounced) : null;
+
+        static Spot ShortSpot(BallState b, int side, bool bounced)
+        {
+            var at = b.Copy();
+            double up = bounced ? at.vz : 0;
+            Spot spot = null;
+            for (int n = 0; n < 3 / Flight.Step; n++)
+            {
+                if (up != 0 && spot == null && at.vz <= up * (1 - Tuning.LeanRise) && Math.Abs(at.y) >= Tuning.LeanNear)
+                    spot = new Spot { x = at.x, y = at.y, z = at.z, time = n * Flight.Step };
+                if (up != 0 && at.vz <= 0)
+                    return spot != null && Flight.OverTable(at) && Math.Abs(at.y) <= Tuning.LeanFar ? spot : null;
+                bool above = at.z >= Flight.Contact;
+                Flight.Fly(at);
+                if (above && at.z < Flight.Contact)
+                {
+                    if (!Flight.OverTable(at) || at.y * DirOf(side) > 0) return null;
+                    Flight.Bounce(at);
+                    up = at.vz;
+                }
+            }
+            return null;
+        }
+
+        public static bool IsHigh(Spot meet) => meet.z - Flight.TableZ > Tuning.SmashHeight + 2;
+
+        public bool CanFlick(int side) => canReturn == side && players[side].meet?.flick != null
+            && clock <= players[side].meet.flickAt + Tuning.Late * Tuning.FlickShare;
+
+        /// <summary>Once the swing meets the ball, how well was it timed? null = no contact now.</summary>
+        Timed? TimingOf(Player p)
+        {
+            if (canReturn != p.side || p.pressedAt == null || p.hasHit) return null;
+            bool flick = p.shot == Shot.Flick;
+            double ease = flick ? Tuning.FlickShare : 1;
+            double at = flick ? p.meet.flickAt : p.meet.at;
+            if (clock < Math.Max(p.pressedAt.Value + Tuning.Lead, at - Tuning.Hold)) return null;
+            double error = p.pressedAt.Value - at;
+            double gap = Math.Abs(ball.x - p.x);
+            if (error > Tuning.Late * ease || gap > Tuning.Reach) return null;
+            double size = Math.Abs(error) / ease;
+            string grade = size <= Tuning.Perfect ? "perfect" : size <= Tuning.Good ? "good" : "off";
+            bool stretched = gap > Tuning.Stretch;
+            if (stretched) grade = grade == "perfect" ? "good" : "off";
+            string label = grade != "off" ? grade : stretched && size <= Tuning.Good ? "stretch" : error < 0 ? "early" : "late";
+            return new Timed { grade = grade, error = error, label = label };
+        }
+
+        /// <summary>What the incoming spin does to a stroke. All 0 when the stroke suits the spin.</summary>
+        public static Contact ContactOf(Shot shot, double power, double top, double side, double forgive = 0)
+        {
+            double back = Math.Max(0, -top), over = Math.Max(0, top), up;
+            double Brush() => back > 0 ? power - back : Math.Max(0, over - power);
+            switch (shot)
+            {
+                case Shot.Drive: up = Brush(); break;
+                case Shot.Side: up = Brush() * 0.6; break;
+                case Shot.Flick: up = Brush() * 0.35; break;
+                case Shot.Cut: up = back > 0 ? Math.Min(0, power - back) * 0.5 : Math.Max(0, over * 1.6 - power * 0.4); break;
+                case Shot.Lob: up = over * 0.5 - back * 0.4; break;
+                default: up = -back * 0.7; break;
+            }
+            bool passive = shot == Shot.Cut || shot == Shot.Lob;
+            if (passive) up += Math.Abs(side) * 0.4;
+            double free = 0.15 + forgive;
+            return new Contact
+            {
+                pop = Math.Max(0, up - free),
+                dip = Math.Max(0, -up - free),
+                shift = -side * 120 * (passive ? 1 : shot == Shot.Flick ? 0.35 : 1 - power * 0.4),
+                shot = shot, top = top, side = side,
+            };
+        }
+
+        static (double least, double added) SpinOf(Shot shot, bool serve)
+        {
+            if (serve) return shot == Shot.Drive ? (0.35, 0.6) : shot == Shot.Cut ? (0, -1) : (0, 0);
+            switch (shot)
+            {
+                case Shot.Drive: return (0.25, 0.45);
+                case Shot.Lob: return (0.05, 0);
+                case Shot.Smash: return (0.2, 0);
+                case Shot.Cut: return (0, -1);
+                case Shot.Side: return (0.1, 0.1);
+                default: return (0.25, 0.4);
+            }
+        }
+
+        static (double time, double depth) FlightOf(Shot shot)
+        {
+            switch (shot)
+            {
+                case Shot.Lob: return (1.02, 0.76);
+                case Shot.Drive: return (0.62, 0.72);
+                case Shot.Smash: return (0.32, 0.8);
+                case Shot.Cut: return (0.8, 0.64);
+                case Shot.Side: return (0.76, 0.7);
+                default: return (0.44, 0.76);
+            }
+        }
+
+        void SetSpin(Shot shot, bool serve, double power)
+        {
+            var (least, added) = SpinOf(shot, serve);
+            ball.top = Clamp(least + added * power, -Tuning.MaxBack, Tuning.MaxTop);
+            ball.cut = shot == Shot.Cut && ball.top < 0;
+            ball.side = 0;
+        }
+
+        void Serve(Player p, Order input, List<MatchEvent> events)
+        {
+            var b = ball;
+            int dir = DirOf(p.side);
+            bool isLong = input.y * dir > 0;
+            double depth = isLong ? (p.shot == Shot.Cut ? 0.86 : 0.84)
+                : p.shot == Shot.Drive ? 0.31 : p.shot == Shot.Cut ? 0.42 : 0.36;
+            depth += (random() - 0.5) * 0.06;
+            double power = input.power > 0 ? input.power : Tuning.ServePower;
+            SetSpin(p.shot, true, power);
+            if (p.shot == Shot.Lob) b.side = (input.x != 0 ? Math.Sign(input.x) : dir) * Math.Min(Tuning.MaxSide, power);
+            else if (input.curve != 0 && (p.shot == Shot.Drive || p.shot == Shot.Cut)) b.side = input.curve * 0.6 * power;
+            Flight.SetSpinVector(b, dir);
+            double x = input.x * Tuning.Steer * (b.side != 0 ? 0 : 1) + (random() - 0.5) * 12;
+            b.pace = 0;
+            for (int n = 0; n < 8 && !Flight.AimServe(b, x, dir * depth * Flight.TableY); n++)
+            {
+                b.side *= 0.85;
+                Flight.SetSpinVector(b, dir);
+            }
+            p.swingTime = 0;
+            p.hasHit = true;
+            phase = Phase.Rally;
+            isServe = true;
+            lastHitter = p.side;
+            events.Add(new MatchEvent { type = EventType.Hit, serve = true, side = p.side, shot = p.shot, power = power, isLong = isLong, hand = 1, curve = Math.Sign(b.side), cut = b.cut, x = b.x, y = b.y, z = b.z });
+        }
+
+        void Strike(Player p, Order input, Timed timed, List<MatchEvent> events)
+        {
+            var b = ball;
+            int dir = DirOf(p.side);
+            var q = Quality.Of(timed.grade);
+            bool flick = p.shot == Shot.Flick, smash = p.shot == Shot.Smash;
+            bool passive = p.shot == Shot.Cut || p.shot == Shot.Lob;
+            int hand = flick || (b.x - p.x) * dir < 0 ? -1 : 1;
+            var (shotTime, shotDepth) = FlightOf(p.shot);
+            bool tooLow = smash && b.z - Flight.TableZ < Tuning.SmashHeight;
+            double power = input.power > 0 ? input.power : Tuning.PowerBase + Tuning.PowerRange * Clamp(input.y * dir, -1, 1);
+            var was = ContactOf(p.shot, power, b.top, b.side, q.forgive);
+            lastContact = was;
+            double lift = b.cut && (p.shot == Shot.Drive || p.shot == Shot.Side) ? Tuning.LiftTime : 1;
+            double bent = input.curve != 0 && p.shot != Shot.Side && !flick ? 1.12 : 1;
+            double time = shotTime * bent * lift * Math.Max(0.85, 1 - rally * 0.01)
+                * (p.shot == Shot.Drive ? 1.12 - 0.2 * power : 1) * (1 + was.pop * (passive ? 0.5 : 0)) * q.time;
+            SetSpin(p.shot, false, power);
+            b.top *= q.spin;
+            if (flick) b.side = -dir * 0.6 * power * q.spin;
+            else if (input.curve != 0) b.side = input.curve * (p.shot == Shot.Side ? 0.5 : 0.3) * power * q.spin;
+            Flight.SetSpinVector(b, dir);
+            double depth = shotDepth + (random() - 0.5) * q.scatter - q.shorter + was.pop * (passive ? 0.45 : 0.9);
+            double targetX = input.x * q.steer + (1 - Math.Abs(input.x)) * b.x * 0.25
+                + (random() - 0.5) * 12 + was.shift + Math.Sign(timed.error) * q.pull * hand * dir;
+            double targetY = dir * depth * Flight.TableY;
+            Flight.Aim(b, targetX, targetY, time);
+            double flight = time;
+            while ((flick || (smash && !tooLow)) && flight < (flick ? 0.8 : 0.6) && Flight.HeightAtNet(b) < Flight.NetTop + 4)
+            {
+                flight *= 1.06;
+                Flight.Aim(b, targetX, targetY, flight);
+            }
+            b.pace = Math.Abs(targetY - b.y) / flight;
+            if (was.dip > 0) b.vz -= Math.Min(38, was.dip * 170) * b.vy / -b.y;
+            if (tooLow) Flight.AimAtNet(b, Flight.TableZ + 5);
+            p.hasHit = true;
+            lastHitter = p.side;
+            canReturn = null;
+            rally++;
+            p.meet = null;
+            p.pressedAt = null;
+            players[1 - p.side].pressedAt = null;
+            Prepare(1 - p.side);
+            events.Add(new MatchEvent { type = EventType.Hit, side = p.side, shot = p.shot, power = power, hand = hand, curve = Math.Sign(b.side), timing = timed.label, cut = b.cut, x = b.x, y = b.y, z = b.z });
+        }
+
+        void MoveBall(List<MatchEvent> events)
+        {
+            const double r = 2.5;
+            var b = ball;
+            double y0 = b.y, z0 = b.z;
+            Flight.Fly(b);
+            if (y0 * b.y <= 0 && y0 != b.y && Math.Abs(b.x) < Flight.NetX && b.z - r < Flight.NetTop && b.z > Flight.TableZ)
+            {
+                int from = y0 != 0 ? Math.Sign(y0) : -Math.Sign(b.vy);
+                if (b.z > Flight.NetTop)
+                {
+                    b.vy = -from * Math.Min(70, Math.Abs(b.vy) * 0.6); // clipped the tape and drops over
+                    b.vz = 35;
+                    b.y = -from;
+                }
+                else
+                {
+                    b.vy = from * Math.Abs(b.vy) * 0.12;
+                    b.vx *= 0.3;
+                    b.y = from * (r + 1);
+                }
+                b.wx *= 0.3; b.wy *= 0.3; b.wz *= 0.3;
+                events.Add(new MatchEvent { type = EventType.Net, x = b.x, y = b.y, z = b.z });
+            }
+            if (z0 >= Flight.Contact && b.z < Flight.Contact && Flight.OverTable(b))
+            {
+                Flight.Bounce(b);
+                events.Add(new MatchEvent { type = EventType.Bounce, x = b.x, y = b.y, z = Flight.TableZ });
+                if (phase == Phase.Rally) JudgeBounce(b.y < 0 ? 0 : 1, events);
+            }
+            else if (b.z < r && b.vz < 0)
+            {
+                b.z = r;
+                b.vz = -b.vz * 0.6;
+                b.vx *= 0.7; b.vy *= 0.7;
+                if (phase == Phase.Rally) JudgeMiss(events);
+            }
+            if (phase == Phase.Rally && (Math.Abs(b.y) > 270 || Math.Abs(b.x) > 260)) JudgeMiss(events);
+            if (Math.Abs(b.y) > 300) b.vy = 0;
+        }
+
+        void JudgeBounce(int side, List<MatchEvent> events)
+        {
+            int hitter = lastHitter.Value, other = 1 - hitter;
+            if (isServe && !serveBounced)
+            {
+                if (side == hitter) { serveBounced = true; Prepare(other); }
+                else Score(other, "serve", events);
+            }
+            else if (side == hitter) Score(other, isServe ? "serve" : "net", events);
+            else if (canReturn == other) Score(hitter, "double", events);
+            else
+            {
+                canReturn = other;
+                Prepare(other); // a net cord may have changed the path
+                isServe = false;
+            }
+        }
+
+        void JudgeMiss(List<MatchEvent> events)
+        {
+            if (canReturn != null) Score(lastHitter.Value, "missed", events);
+            else Score(1 - lastHitter.Value, isServe ? "serve" : "out", events);
+        }
+
+        void Score(int side, string reason, List<MatchEvent> events)
+        {
+            scores[side]++;
+            canReturn = null;
+            phase = Phase.Point;
+            pause = 1.5;
+            events.Add(new MatchEvent { type = EventType.Point, side = side, reason = reason, rally = rally });
+            if (scores[side] < Tuning.WinScore || scores[side] - scores[1 - side] < 2) return;
+            gameWinner = side;
+            games[side]++;
+            history.Add((int[])scores.Clone());
+            if (games[side] > bestOf / 2.0) winner = side;
+            else pause = 3;
+            events.Add(new MatchEvent { type = EventType.Game, side = side });
+        }
+    }
+}
