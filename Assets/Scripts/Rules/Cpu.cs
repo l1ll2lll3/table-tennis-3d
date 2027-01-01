@@ -78,12 +78,18 @@ namespace TableTennis
                 double spread = TimingOf(match) * (match.ball.pace > 430 ? 1.5 : 1);
                 if (Tuning.Flow)
                 {
-                    spread *= 1 + 0.12 * Math.Min(8, Math.Max(0, match.rally - 1)); // the longer the drives go on, the harder
-                    // Between good players the first hard attack often decides the point, as in the matches this is modelled on.
-                    if (level.timing > 0 && level.timing < 0.09) spread *= 1 + Math.Min(1, Math.Max(0, (match.ball.pace - 320) / 130));
+                    // Measured from two matches of good players: few points end at once, half of them after 6 to 8 strokes, long ones are rare.
+                    bool skilled = level.timing > 0 && level.timing < 0.07;
+                    int drives = Math.Max(0, match.rally - 1);
+                    spread *= skilled ? 1 + 1.4 * Math.Min(4, Math.Max(0, drives - 3)) : 1 + 0.12 * Math.Min(8, drives);
+                    // The first hard attack can decide the point.
+                    if (level.timing > 0 && level.timing < 0.09) spread *= 1 + (skilled ? 0.3 : 1) * Math.Min(1, Math.Max(0, (match.ball.pace - 320) / 130));
                 }
                 double bell = (random() + random() + random() + random() - 2) * 1.73;
                 error = random() < level.slip ? 0.3 : Math.Min(bell * spread, level.latest);
+                // A good player who is that late mostly loses the ball instead of floating it: a high ball comes up in about one point in four.
+                if (Tuning.Flow && level.timing > 0 && level.timing < 0.07 && Math.Abs(error) > Tuning.Good && Math.Abs(error) <= Tuning.FloatLate && random() < 0.6)
+                    error = Math.Sign(error) * (Tuning.FloatLate + 0.015);
                 planned = true;
             }
             if (swung) return idle;
@@ -132,11 +138,11 @@ namespace TableTennis
         {
             double roll = random();
             int way = Either();
-            if (roll < 0.45) return new Order { x = PickSide(match), y = random() < 0.75 ? -dir : dir, shot = Shot.Cut, power = power };
+            if (roll < 0.45) return new Order { x = PickSide(match), y = random() < 0.9 ? -dir : dir, shot = Shot.Cut, power = power };
             if (roll < 0.9)
             {
                 bool mixed = random() < level.bend * 2; // sidespin with backspin
-                return new Order { x = way, curve = mixed ? way : 0, y = random() < 0.65 ? -dir : dir, shot = mixed ? Shot.Cut : Shot.Lob, power = power };
+                return new Order { x = way, curve = mixed ? way : 0, y = random() < 0.8 ? -dir : dir, shot = mixed ? Shot.Cut : Shot.Lob, power = power };
             }
             return new Order { x = PickSide(match), y = dir, shot = random() < 0.7 ? Shot.Drive : Shot.Smash, power = power };
         }
