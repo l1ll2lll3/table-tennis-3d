@@ -16,10 +16,17 @@
   <canvas id="unity-canvas" tabindex="1"></canvas>
   <div id="load"><div id="word">불러오는 중</div><div id="bar"><div id="fill"></div></div></div>
   <script src="touch.js"></script>
-  <script src="Build/{{{ LOADER_FILENAME }}}"></script>
+  <script>
+    // A page remembered from before an update asks for files that are gone: fetch the new page, but only once.
+    window.failed = (e) => {
+      if (!new URLSearchParams(location.search).has('fresh')) location.replace(`${location.pathname}?fresh=${Date.now()}`);
+      else document.getElementById('word').textContent = `열지 못했어요: ${e}`;
+    };
+  </script>
+  <script src="Build/{{{ LOADER_FILENAME }}}" onerror="failed('loader')"></script>
   <script>
     const canvas = document.getElementById('unity-canvas');
-    createUnityInstance(canvas, {
+    if (window.createUnityInstance) createUnityInstance(canvas, {
       dataUrl: 'Build/{{{ DATA_FILENAME }}}',
       frameworkUrl: 'Build/{{{ FRAMEWORK_FILENAME }}}',
       codeUrl: 'Build/{{{ CODE_FILENAME }}}',
@@ -27,7 +34,7 @@
       devicePixelRatio: Math.min(window.devicePixelRatio, 1.5),
     }, (p) => { document.getElementById('fill').style.width = `${p * 100}%`; })
       .then(() => { document.getElementById('load').remove(); canvas.focus(); })
-      .catch((e) => { document.getElementById('word').textContent = `열지 못했어요: ${e}`; });
+      .catch(failed);
   </script>
 </body>
 </html>

@@ -19,7 +19,7 @@ Unity Hub에서 이 폴더를 열고 `Assets/Main.unity`를 연 뒤 ▶를 누�
 
 ## 웹에 올리기
 
-메뉴 `Table Tennis/Build Web`이 `Build/web`을 만듭니다. 그 안의 파일을 `gh-pages` 브랜치에 올리면 위 주소에 나옵니다.
+메뉴 `Table Tennis/Build Web`이 `Build/web`을 만듭니다. 그 안의 파일을 `gh-pages` 브랜치에 올리면 위 주소에 나옵니다. **이전 `Build/` 파일은 바로 지우지 마세요.** 브라우저가 이전 페이지를 10분쯤 기억해서, 지우면 게임이 열리지 않습니다.
 
 ## 구조
 
