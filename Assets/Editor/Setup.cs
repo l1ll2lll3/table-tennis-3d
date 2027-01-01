@@ -386,98 +386,52 @@ public static class Setup
 
     // ---- the players
 
+    /// <summary>The body made in Blender (Blender/player.py), in the colours of this side.</summary>
     static Figure Person(int side, Color shirt, Color skinTone, Color hairTone)
     {
         string who = side == 0 ? "Near player" : "Far player", key = side == 0 ? "near" : "far";
         var f = new GameObject(who).AddComponent<Figure>();
         f.side = side;
-        var root = f.transform;
-        var cloth = Mat("Shirt " + key, shirt, .18f);
-        var trim = Mat("Trim", new Color(.92f, .92f, .92f), .2f);
-        var shorts = Mat("Shorts", new Color(.025f, .027f, .035f), .2f);
-        var skin = Mat("Skin " + key, skinTone, .38f);
-        var hair = Mat("Hair " + key, hairTone, .45f);
-        var shoe = Mat("Shoe " + key, Color.Lerp(shirt, Color.white, .75f), .35f);
-        var dark = Mat("Dark", new Color(.02f, .02f, .025f), .6f);
-
-        Transform Part(string name) { var t = new GameObject(name).transform; t.SetParent(root, false); return t; }
-        Transform On(Transform t, string name, Mesh m, Material mat, Vector3 at = default) => Put(t, name, AssetDatabase.Contains(m) ? m : Keep(m), mat, at, Vector3.one);
-
-        f.pelvis = Part("Pelvis");
-        On(f.pelvis, "Hips", Shapes.Loft("Hips", 28, new Vector4(-.13f, .10f, .085f, 0), new Vector4(-.09f, .158f, .122f, -.01f), new Vector4(-.02f, .168f, .128f, -.014f), new Vector4(.04f, .138f, .100f, 0), new Vector4(.07f, .10f, .07f, 0)), shorts);
-        f.torso = Part("Torso");
-        On(f.torso, "Shirt", Shapes.Loft("Shirt", 32,
-            new Vector4(-.06f, .158f, .122f, 0), new Vector4(.04f, .152f, .114f, 0), new Vector4(.14f, .150f, .110f, 0), new Vector4(.26f, .168f, .118f, 0),
-            new Vector4(.35f, .184f, .118f, -.004f), new Vector4(.41f, .188f, .104f, -.008f), new Vector4(.45f, .160f, .088f, -.010f), new Vector4(.48f, .108f, .074f, -.008f), new Vector4(.50f, .066f, .062f, -.004f)), cloth);
-        foreach (int s in new[] { -1, 1 })
+        f.strokes = AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Art/Strokes.txt");
+        var colours = new System.Collections.Generic.Dictionary<string, Material>
         {
-            var stripe = Put(f.torso, "Stripe", sphere, trim, V(s * .152f, .17f, 0), V(.016f, .36f, .022f));
-            stripe.localRotation = Quaternion.Euler(0, 0, -s * 4);
-        }
-        f.neck = Part("Neck");
-        On(f.neck, "Neck", Shapes.Limb("Neck", .09f, .052f, .050f), skin);
-        On(f.neck, "Collar", Shapes.Loft("Collar", 24, new Vector4(.0f, .070f, .068f, 0), new Vector4(.03f, .062f, .060f, 0)), trim);
-        f.head = Part("Head");
-        On(f.head, "Skull", Shapes.Loft("Skull", 28,
-            new Vector4(-.035f, .020f, .020f, .050f), new Vector4(-.028f, .042f, .044f, .036f), new Vector4(0, .060f, .070f, .018f), new Vector4(.04f, .070f, .086f, .006f),
-            new Vector4(.09f, .075f, .094f, 0), new Vector4(.14f, .072f, .092f, -.002f), new Vector4(.18f, .055f, .072f, -.004f), new Vector4(.205f, .024f, .032f, -.005f)), skin);
-        On(f.head, "Hair", Shapes.Loft("Hair", 28,
-            new Vector4(.030f, .050f, .030f, -.066f), new Vector4(.06f, .078f, .058f, -.044f), new Vector4(.10f, .083f, .076f, -.028f), new Vector4(.14f, .082f, .096f, -.008f),
-            new Vector4(.18f, .068f, .088f, -.004f), new Vector4(.212f, .040f, .052f, -.006f), new Vector4(.222f, .010f, .014f, -.006f)), hair);
-        Put(f.head, "Nose", sphere, skin, V(0, .070f, .096f), V(.022f, .042f, .034f));
-        foreach (int s in new[] { -1, 1 })
+            ["Shirt"] = Mat("Shirt " + key, shirt, .18f), ["Trim"] = Mat("Trim", new Color(.92f, .92f, .92f), .2f), ["Shorts"] = Mat("Shorts", new Color(.025f, .027f, .035f), .2f),
+            ["Skin"] = Mat("Skin " + key, skinTone, .38f), ["Hair"] = Mat("Hair " + key, hairTone, .3f), ["Shoe"] = Mat("Shoe " + key, Color.Lerp(shirt, Color.white, .75f), .35f),
+            ["Sole"] = Mat("Dark", new Color(.02f, .02f, .025f), .6f), ["Eye"] = Mat("Dark", new Color(.02f, .02f, .025f), .6f), ["Racket wood"] = Mat("Racket wood", new Color(.62f, .42f, .22f), .4f),
+            ["Rubber red"] = Mat("Rubber red", new Color(.72f, .03f, .03f), .5f), ["Rubber black"] = Mat("Rubber black", new Color(.02f, .02f, .022f), .5f),
+        };
+        const string path = "Assets/Art/Player.fbx";
+        var import = (ModelImporter)AssetImporter.GetAtPath(path);
+        if (import.animationType != ModelImporterAnimationType.Generic || !import.bakeAxisConversion || import.importAnimation)
         {
-            Put(f.head, "Ear", sphere, skin, V(s * .075f, .078f, -.006f), V(.018f, .052f, .034f));
-            Put(f.head, "Eye", sphere, dark, V(s * .030f, .094f, .084f), V(.018f, .011f, .012f));
-            Put(f.head, "Brow", cube, hair, V(s * .031f, .112f, .088f), V(.032f, .006f, .010f));
+            import.animationType = ModelImporterAnimationType.Generic;
+            import.bakeAxisConversion = true;
+            import.importAnimation = false;
+            import.SaveAndReimport();
         }
-
-        void Arm(ref Transform upper, ref Transform fore, ref Transform hand, string n)
+        var model = (GameObject)Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(path), f.transform);
+        model.name = "Body";
+        model.transform.localRotation = Quaternion.Euler(0, 180, 0);
+        Object.DestroyImmediate(model.GetComponent<Animator>());
+        foreach (var skin in model.GetComponentsInChildren<SkinnedMeshRenderer>())
         {
-            upper = Part("Upper arm " + n);
-            On(upper, "Skin", Shapes.Limb("Upper arm", .29f, .046f, .037f, .003f), skin);
-            On(upper, "Sleeve", Shapes.Loft("Sleeve", 24, new Vector4(-.064f, .020f, .020f, 0), new Vector4(-.050f, .046f, .046f, 0), new Vector4(-.015f, .063f, .063f, 0), new Vector4(.05f, .064f, .064f, 0), new Vector4(.15f, .060f, .060f, 0), new Vector4(.155f, .050f, .050f, 0)), cloth);
-            On(upper, "Cuff", Shapes.Loft("Cuff", 24, new Vector4(.135f, .0618f, .0618f, 0), new Vector4(.152f, .0612f, .0612f, 0)), trim);
-            fore = Part("Forearm " + n);
-            On(fore, "Skin", Shapes.Limb("Forearm", .26f, .037f, .026f, .006f), skin);
-            hand = Part("Hand " + n);
-            On(hand, "Palm", Shapes.Egg("Palm", .037f, .050f, .018f), skin, V(0, .045f, 0));
+            skin.sharedMaterials = System.Array.ConvertAll(skin.sharedMaterials, m => colours[m.name]);
+            skin.updateWhenOffscreen = true;
         }
-        Arm(ref f.upperR, ref f.foreR, ref f.handR, "R");
-        Arm(ref f.upperL, ref f.foreL, ref f.handL, "L");
-        foreach (int i in new[] { 0, 1, 2, 3 }) On(f.handL, "Finger", Shapes.Limb("Finger", .050f - Mathf.Abs(i - 1.4f) * .006f, .0092f, .0078f), skin, V(-.024f + i * .016f, .084f, 0));
-        var thumb = On(f.handL, "Thumb", Shapes.Limb("Thumb", .045f, .010f, .009f), skin, V(.030f, .040f, .004f));
-        thumb.localRotation = Quaternion.Euler(0, 0, -42);
-        foreach (int i in new[] { 0, 1, 2 })
+        var names = System.Enum.GetNames(typeof(Figure.Bone));
+        var all = model.GetComponentsInChildren<Transform>();
+        f.bones = System.Array.ConvertAll(names, n => System.Array.Find(all, t => t.name == n));
+        f.binds = new Quaternion[names.Length];
+        for (int i = 0; i < names.Length; i++)
         {
-            var finger = On(f.handR, "Finger", Shapes.Limb("Grip finger", .040f, .0095f, .0085f), skin, V(-.020f, .035f + i * .019f, .021f));
-            finger.localRotation = Quaternion.Euler(0, 0, -90);
+            // The way each bone lies at rest, as in rest() of player.py.
+            string n = names[i], kind = n.EndsWith("R") || n.EndsWith("L") ? n.Substring(0, n.Length - 1) : n;
+            var next = kind switch { "Hips" => "Spine", "Spine" => "Chest", "Chest" => "Neck", "Neck" => "Head", "Collar" => "Upper", "Upper" => "Fore", "Fore" => "Wrist", "Wrist" => "Hand", "Hand" => "Hand", "Thigh" => "Shin", "Shin" => "Foot", "Foot" => "Toe", _ => null };
+            string hand = kind == n ? "" : n.Substring(n.Length - 1);
+            Vector3 From(string b) => System.Array.Find(all, t => t.name == b).position;
+            var along = kind == "Hand" ? From("Hand" + hand) - From("Wrist" + hand) : next == null ? kind == "Toe" ? Vector3.forward : Vector3.up : From(next + hand) - From(n);
+            f.binds[i] = Quaternion.Inverse(Figure.Axes(along, kind == "Foot" || kind == "Toe" ? Vector3.up : Vector3.forward)) * f.bones[i].rotation;
         }
-
-        f.racket = Part("Racket");
-        Mesh Blade(string name, float r, float thick) { var m = Shapes.Loft(name, 40, new Vector4(-thick / 2, r * .965f, r, 0), new Vector4(thick / 2, r * .965f, r, 0)); return Keep(m); }
-        Transform Flat(string name, Mesh m, Material mat, float z) { var t = Put(f.racket, name, m, mat, V(0, 0, z), Vector3.one); t.localRotation = Quaternion.Euler(90, 0, 0); return t; }
-        var ply = Mat("Racket wood", new Color(.62f, .42f, .22f), .4f);
-        Flat("Blade", Blade("Blade", .079f, .007f), ply, 0);
-        Flat("Forehand rubber", Blade("Rubber", .076f, .004f), Mat("Rubber red", new Color(.72f, .03f, .03f), .5f), .0055f);
-        Flat("Backhand rubber", Blade("Rubber", .076f, .004f), Mat("Rubber black", new Color(.02f, .02f, .022f), .5f), -.0055f);
-        Put(f.racket, "Handle", cube, ply, V(0, -.118f, 0), V(.028f, .100f, .022f));
-        Put(f.racket, "Throat", cube, ply, V(0, -.078f, 0), V(.040f, .030f, .012f));
-
-        void LegOf(ref Transform thigh, ref Transform shin, ref Transform foot, string n)
-        {
-            thigh = Part("Thigh " + n);
-            On(thigh, "Skin", Shapes.Limb("Thigh", .44f, .078f, .052f, .006f), skin);
-            On(thigh, "Shorts", Shapes.Loft("Shorts leg", 26, new Vector4(-.09f, .040f, .040f, 0), new Vector4(-.05f, .088f, .088f, 0), new Vector4(.03f, .102f, .102f, 0), new Vector4(.15f, .100f, .100f, 0), new Vector4(.27f, .097f, .097f, 0), new Vector4(.272f, .08f, .08f, 0)), shorts);
-            shin = Part("Shin " + n);
-            On(shin, "Skin", Shapes.Limb("Shin", .42f, .050f, .034f, .012f), skin);
-            On(shin, "Sock", Shapes.Loft("Sock", 22, new Vector4(.30f, .0405f, .0405f, 0), new Vector4(.305f, .044f, .044f, 0), new Vector4(.42f, .041f, .041f, 0)), trim);
-            foot = Part("Shoe " + n);
-            var upper = On(foot, "Upper", Shapes.Egg("Shoe", .050f, .078f, .145f, -.55f), shoe, V(0, .048f, .035f));
-            Put(foot, "Sole", sphere, dark, V(0, .014f, .035f), V(.104f, .030f, .300f));
-        }
-        LegOf(ref f.thighR, ref f.shinR, ref f.shoeR, "R");
-        LegOf(ref f.thighL, ref f.shinL, ref f.shoeL, "L");
         return f;
     }
 }

@@ -45,7 +45,9 @@ Unity Hub에서 이 폴더를 열고 `Assets/Main.unity`를 연 뒤 ▶를 누�
 - `Assets/Scripts/Rules`: 규칙, 물리, 컴퓨터 상대. Unity를 쓰지 않습니다. 원래 게임의 규칙 파일을 옮겼고, `Tuning.Flow`를 끄고 같은 난수로 돌리면 결과가 같습니다.
 - `Game.cs`: 모드와 진행. `GymScreen`, `BoutScreen`, `ClubScreen`: 육성 화면들. `Page.cs`, `Assets/Plugins/Page.jslib`: 저장과 휴대폰 추가 버튼.
 - `Court.cs`: 규칙의 좌표를 실제 크기 탁구대로 바꿉니다.
-- `Figure.cs`: 선수의 움직임. 녹화된 동작 없이 라켓이 지나갈 길에서 몸을 계산합니다.
+- `Figure.cs`: 선수의 움직임. Blender에서 만든 동작(`Assets/Art/Strokes.txt`, 읽기는 `Moves.cs`)을 공이 오는 때와 자리에 맞추고, 발은 바닥에 디딘 채 걸음으로 옮깁니다.
+- `Blender/player.py`, `Blender/strokes.py`: 선수의 몸과 타법 12가지의 동작. 고친 뒤 `blender -b --factory-startup -P Blender/player.py -- "$PWD/Assets/Art"`로 `Player.fbx`와 `Strokes.txt`를 다시 만듭니다. 뒤에 `.blend` 이름을 하나 더 주면 Blender에서 열어 볼 수 있습니다. 포핸드 드라이브의 자세는 실제 경기 장면을 보고 잡았고, 나머지는 일반적인 기술대로 잡은 것입니다(측정값 아님).
+- `Assets/Editor/Look.cs`: 메뉴 `Table Tennis/Look At Strokes`. 경기를 돌려 라켓이 공에 얼마나 정확히 닿는지 재고, 타법마다 사진을 `Build-look`에 남깁니다.
 - `Assets/Editor/Setup.cs`: 메뉴 `Table Tennis/Build Scene`으로 장면을 새로 만듭니다. **장면을 손으로 고친 것은 지워집니다.**
 
 ## 실제와 다른 것

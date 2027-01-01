@@ -8,3 +8,4 @@ Build*/
 *.sln
 *.slnx
 .DS_Store
+__pycache__/

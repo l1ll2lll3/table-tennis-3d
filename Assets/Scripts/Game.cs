@@ -722,8 +722,8 @@ namespace TableTennis
             }
             else if (started)
             {
-                want = new Vector3(x * .45f, 3.0f, -4.75f);
-                look = new Vector3(x * .15f, .72f, .1f);
+                want = new Vector3(x * .45f, 3.15f, -5.05f);
+                look = new Vector3(x * .15f, .66f, 0);
             }
             else
             {
