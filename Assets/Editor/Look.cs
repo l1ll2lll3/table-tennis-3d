@@ -13,14 +13,19 @@ public static class Look
     const int Before = 15, After = 16;
 
     [MenuItem("Table Tennis/Look At Strokes")]
-    public static void Run()
+    public static void Run() => Run(Style.Shakehand);
+    [MenuItem("Table Tennis/Look At Penhold")]
+    public static void RunPenhold() => Run(Style.LeftPenhold);
+
+    static void Run(Style style)
     {
         if (Application.isPlaying || EditorSceneManager.GetActiveScene().isDirty) { Debug.LogError("Look: stop playing and save the scene first"); return; }
         string dir = "Build-look", path = EditorSceneManager.GetActiveScene().path;
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         Directory.CreateDirectory(dir);
         var game = Object.FindFirstObjectByType<Game>();
-        var both = new[] { game.near, game.far };
+        var both = new[] { game.near, style == Style.Shakehand ? game.farShakehand : game.farPenhold };
+        game.farShakehand.gameObject.SetActive(style == Style.Shakehand); game.farPenhold.gameObject.SetActive(style == Style.LeftPenhold);
         foreach (var c in Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None)) c.enabled = false;
         foreach (var t in Object.FindObjectsByType<TrailRenderer>(FindObjectsSortMode.None)) t.enabled = false;
         var said = new List<string>();
@@ -31,11 +36,12 @@ public static class Look
         int jumpedAt = 0; var was = new string[2]; var quick = new List<string>(); var met = new bool[2]; var lead = new List<float>();
         var palm = both.Select(f => f.bones[(int)Figure.Bone.HandR]).ToArray();
         const int length = 60 * 240;
-        Play(length, both, (match, at, events) =>
+        Play(length, both, style, (match, at, events) =>
         {
             foreach (var e in events.Where(e => e.type == TableTennis.EventType.Hit))
             {
                 var f = both[e.side]; var ball = Court.At(e.x, e.y, e.z);
+                if (style == Style.LeftPenhold && e.side == 0) continue; // only the penhold player
                 string what = e.serve ? "Serve" : (e.hand > 0 ? "FH " : "BH ") + e.shot + (e.lifted ? " lifted" : "") + (e.chopped ? " chopped" : "") + (e.floated ? " floated" : "");
                 if (!off.ContainsKey(what)) off[what] = new List<float>();
                 off[what].Add((f.Blade - ball).magnitude);
@@ -61,7 +67,7 @@ public static class Look
         var moments = new[] { -Before, -6, 0, 5, After };
         var poses = new List<string>();
         int end = wanted.Max(w => w.at) + After + 1;
-        Play(end, both, (match, at, events) =>
+        Play(end, both, style, (match, at, events) =>
         {
             foreach (var w in wanted)
             {
@@ -69,9 +75,9 @@ public static class Look
                 if (k < 0) continue;
                 poses.Add($"{w.what} {moments[k]}: {both[w.side].Now}");
                 game.ball.position = Court.At(match.ball.x, match.ball.y, match.ball.z);
-                float s = w.side == 0 ? 1 : -1;
-                var centre = new Vector3(w.ball.x - .3f * s, .9f, w.ball.z - .2f * s);
-                eye.transform.position = centre + new Vector3(2.7f * s, .9f, -2.6f * s); eye.transform.LookAt(centre);
+                float s = w.side == 0 ? 1 : -1, k2 = both[w.side].leftPenhold ? -s : s; // from the side of the playing hand
+                var centre = new Vector3(w.ball.x - .3f * k2, .9f, w.ball.z - .2f * s);
+                eye.transform.position = centre + new Vector3(2.7f * k2, .9f, -2.6f * s); eye.transform.LookAt(centre);
                 // The editor bends skins only once a frame, so what is photographed is a cast of this moment.
                 var casts = new List<GameObject>();
                 foreach (var skin in both.SelectMany(f => f.GetComponentsInChildren<SkinnedMeshRenderer>()))
@@ -91,7 +97,7 @@ public static class Look
         File.WriteAllLines(dir + "/done.txt", said.Concat(quick.Take(14)).Append(quick.Count + " quick moves").Concat(poses.Where(x => x.StartsWith("FH Drive") || x.StartsWith("FH Smash"))));
     }
 
-    static void Play(int frames, Figure[] both, System.Action<Match, int, List<MatchEvent>> each)
+    static void Play(int frames, Figure[] both, Style style, System.Action<Match, int, List<MatchEvent>> each)
     {
         var l = Level.Showcase; var random = Chance.Seeded(12);
         Match match = null; Cpu[] minds = null;
@@ -99,7 +105,7 @@ public static class Look
         {
             if (match == null || match.phase == Phase.Over)
             {
-                match = new Match(random, new[] { l.speed, l.speed }, new[] { l.reaction, l.reaction });
+                match = new Match(random, new[] { l.speed, l.speed }, new[] { l.reaction, l.reaction }, 1, false, null, new[] { Style.Shakehand, style });
                 minds = new[] { new Cpu(0, l, random), new Cpu(1, l, random) };
                 for (int s = 0; s < 2; s++) both[s].Place(match.players[s]);
             }

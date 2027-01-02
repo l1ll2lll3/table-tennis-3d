@@ -6,6 +6,8 @@ namespace TableTennis
     public enum Shot { None, Drive, Lob, Smash, Cut, Side, Flick }
     public enum Phase { Serve, Toss, Rally, Point, Over }
     public enum EventType { Swing, Hit, Bounce, Net, Point, Game, Over, Stage, Early }
+    /// <summary>Right-handed shakehand, or left-handed penhold, which hits the backhand with the back of the blade and covers more of the table with the forehand.</summary>
+    public enum Style { Shakehand, LeftPenhold }
     public enum Rubber { Tension, Tacky, Anti }
 
     public struct Order
@@ -109,6 +111,7 @@ namespace TableTennis
         public readonly int bestOf;
         public readonly bool every; // all games are played, even when it is already decided
         public Rubber[] rubbers;
+        public readonly Style[] styles;
         protected readonly Func<double> random;
         readonly double[] speed, reaction;
         public double clock;
@@ -129,8 +132,9 @@ namespace TableTennis
         public Contact? lastContact;
         public bool lofted; // the last stroke sent the ball up: a lob, a mistimed drive, a cut that popped up
 
-        public Match(Func<double> random, double[] speed, double[] reaction, int bestOf = 1, bool every = false, Rubber[] rubbers = null)
+        public Match(Func<double> random, double[] speed, double[] reaction, int bestOf = 1, bool every = false, Rubber[] rubbers = null, Style[] styles = null)
         {
+            this.styles = styles ?? new[] { Style.Shakehand, Style.Shakehand };
             this.random = random; this.speed = speed; this.reaction = reaction; this.bestOf = bestOf; this.every = every;
             this.rubbers = rubbers ?? new[] { Rubber.Tension, Rubber.Tension };
             firstServer = random() < 0.5 ? 0 : 1;
@@ -139,6 +143,8 @@ namespace TableTennis
         }
 
         public static int DirOf(int side) => side == 0 ? 1 : -1;
+        /// <summary>The way across the table in which this player's forehand lies.</summary>
+        public int ForehandOf(int side) => styles[side] == Style.LeftPenhold ? -DirOf(side) : DirOf(side);
         protected static double Clamp(double v, double lo, double hi) => Math.Min(hi, Math.Max(lo, v));
         protected static double HomeY(int side) => -DirOf(side) * Tuning.Home;
 
@@ -171,7 +177,7 @@ namespace TableTennis
             int dir = DirOf(Server);
             double t = tossTime, time = Tuning.TossTime;
             double up = (Tuning.TossStrike - Tuning.TossFrom) / time + 0.5 * Flight.Gravity * time;
-            ball.x = p.x + dir * (9 + 3 * t / time);
+            ball.x = p.x + ForehandOf(p.side) * (9 + 3 * t / time);
             ball.y = p.y + dir * 14;
             ball.z = Tuning.TossFrom + up * t - 0.5 * Flight.Gravity * t * t;
         }
@@ -294,15 +300,16 @@ namespace TableTennis
         protected virtual void Prepare(int side)
         {
             var p = players[side];
-            int dir = DirOf(side);
+            int dir = DirOf(side), fore = ForehandOf(side);
+            double more = styles[side] == Style.LeftPenhold ? ForehandMore : 0;
             bool bounced = canReturn == side;
             var spot = Intercept(ball, side, bounced, isServe);
-            double across = (spot.x - p.x) * dir;
+            double across = (spot.x - p.x) * fore;
             bool high = IsHigh(spot);
             var shortBall = high ? null : FlickSpot(side, bounced);
             // A slow ball on the backhand side leaves time to step around it and attack with the forehand, which opens the other side.
             bool around = Natural && shortBall == null && Slow;
-            int hand = p.meet?.hand ?? (across > (high ? -35 : around ? -StepAround : shortBall != null ? Tuning.LeanAcross : -8) ? 1 : -1);
+            int hand = p.meet?.hand ?? (across > (shortBall != null ? Tuning.LeanAcross : (high ? -35 : around ? -StepAround : -8) - more) ? 1 : -1);
             var flick = shortBall != null && hand < 0 ? shortBall : null;
             p.meet = new Meet
             {
@@ -310,7 +317,7 @@ namespace TableTennis
                 flick = flick, flickAt = flick != null ? clock + flick.time : 0,
                 at = clock + spot.time,
                 from = p.meet != null && !p.meet.handOnly ? p.meet.from : clock + reaction[side],
-                standX = spot.x - hand * dir * Tuning.Stand,
+                standX = spot.x - hand * fore * Tuning.Stand,
                 standY = spot.y - dir * Tuning.ReachForward,
             };
         }
@@ -470,7 +477,7 @@ namespace TableTennis
             double power = input.power > 0 ? input.power : Tuning.ServePower;
             var rubber = RubberKind.Of(rubbers[p.side]);
             SetSpin(p.shot, true, power, rubber);
-            if (p.shot == Shot.Lob) b.side = (input.x != 0 ? Math.Sign(input.x) : dir) * Math.Min(Tuning.MaxSide, power * rubber.SpinAt(power));
+            if (p.shot == Shot.Lob) b.side = (input.x != 0 ? Math.Sign(input.x) : ForehandOf(p.side)) * Math.Min(Tuning.MaxSide, power * rubber.SpinAt(power));
             else if (input.curve != 0 && (p.shot == Shot.Drive || p.shot == Shot.Cut)) b.side = input.curve * 0.6 * power * rubber.SpinAt(power);
             Flight.SetSpinVector(b, dir);
             double x = input.x * Tuning.Steer * (b.side != 0 ? 0 : 1) + (random() - 0.5) * 12;
@@ -491,7 +498,7 @@ namespace TableTennis
         protected virtual bool Natural => Tuning.Flow;
         /// <summary>A cut, a push or a ball that went up is on its way, not a drive.</summary>
         bool Slow => rally > 0 && (ball.cut || lofted || ball.top < 0.15);
-        const double StepAround = 58, Opening = 0.8;
+        const double StepAround = 58, ForehandMore = 14, Opening = 0.8;
 
         /// <summary>Sidespin without much else: a soft push that goes where the spin takes it stays low.</summary>
         public static bool HasGrain(BallState b) => Math.Abs(b.side) > 0.25 && Math.Abs(b.top) < 0.35;
@@ -499,11 +506,11 @@ namespace TableTennis
         protected virtual void Strike(Player p, Order input, Timed timed, List<MatchEvent> events)
         {
             var b = ball;
-            int dir = DirOf(p.side);
+            int dir = DirOf(p.side), fore = ForehandOf(p.side);
             var q = Quality.Of(timed.grade);
             bool flick = p.shot == Shot.Flick, smash = p.shot == Shot.Smash;
             bool passive = p.shot == Shot.Cut || p.shot == Shot.Lob;
-            int hand = flick || (b.x - p.x) * dir < 0 ? -1 : 1;
+            int hand = flick || (b.x - p.x) * fore < 0 ? -1 : 1;
             var (shotTime, shotDepth) = p.shot == Shot.Cut && input.stop ? (0.72, 0.38) : FlightOf(p.shot);
             var rubber = RubberKind.Of(rubbers[p.side]);
             bool tooLow = smash && b.z - Flight.TableZ < Tuning.SmashHeight;
@@ -526,7 +533,7 @@ namespace TableTennis
                 * (opening ? Opening : 1) * (p.shot == Shot.Drive ? 1.12 - 0.2 * power : 1) * (1 + was.pop * (passive ? 0.5 : 0)) / rubber.SpeedAt(power) * q.time;
             SetSpin(p.shot, false, power, rubber);
             b.top *= q.spin;
-            if (flick) b.side = -dir * 0.6 * power * rubber.SpinAt(power) * q.spin;
+            if (flick) b.side = -fore * 0.6 * power * rubber.SpinAt(power) * q.spin;
             else if (input.curve != 0) b.side = input.curve * (p.shot == Shot.Side ? 0.5 : 0.3) * power * rubber.SpinAt(power) * q.spin;
             if (killed) b.top = stopped ? -0.3 : Math.Min(b.top, -0.65);
             if (pushed) { b.top = 0.1; b.side = 0; b.cut = false; }
@@ -534,7 +541,7 @@ namespace TableTennis
             Flight.SetSpinVector(b, dir);
             double depth = shotDepth + (random() - 0.5) * q.scatter - q.shorter + was.pop * (passive ? 0.45 : 0.9);
             double targetX = input.x * q.steer + (1 - Math.Abs(input.x)) * b.x * 0.25
-                + (random() - 0.5) * 12 + was.shift + Math.Sign(timed.error) * q.pull * hand * dir;
+                + (random() - 0.5) * 12 + was.shift + Math.Sign(timed.error) * q.pull * hand * fore;
             if (pushed) targetX = Clamp(targetX, -60, 60);
             if (floated) { targetX = Clamp(targetX, -58, 58); depth = 0.66 + (random() - 0.5) * 0.34; }
             double targetY = dir * depth * Flight.TableY;

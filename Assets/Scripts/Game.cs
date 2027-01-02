@@ -62,7 +62,8 @@ namespace TableTennis
             (new Vector3(3.2f, 3.3f, -3.4f), new Vector3(0, .7f, .1f), 42),
         };
 
-        public Figure near, far;
+        public Figure near, farShakehand, farPenhold;
+        public Figure far => match?.styles[1] == Style.LeftPenhold ? farPenhold : farShakehand;
         public Transform ball, net;
         public TrailRenderer trail;
         public ParticleSystem spark, dust;
@@ -72,6 +73,7 @@ namespace TableTennis
 
         [Range(0, 6)] public int mode;
         [Range(0, 2)] public int format;
+        public Style rival; // who stands on the other side in a match against the computer, and when watching
 
         public Match Current => match;
         public Career career;
@@ -153,6 +155,8 @@ namespace TableTennis
         void Use(Match m, IMind a, IMind b, double speed)
         {
             match = m; nearMind = a; farMind = b; tempo = (float)speed;
+            farShakehand.gameObject.SetActive(far == farShakehand);
+            farPenhold.gameObject.SetActive(far == farPenhold);
             near.Place(match.players[0]);
             far.Place(match.players[1]);
             near.sink = 0;
@@ -169,9 +173,10 @@ namespace TableTennis
         void ShowMenu()
         {
             var m = Modes[mode];
-            hud.Menu(Modes.Select(x => x.name).ToArray(), mode, HasFormat ? Ui.Format(Formats[format], false) : "", m.about);
+            hud.Menu(Modes.Select(x => x.name).ToArray(), mode, HasFormat ? Ui.Format(Formats[format], false) : "", HasFormat ? RivalNames[(int)rival] : "", m.about);
         }
 
+        static readonly string[] RivalNames = { "쉐이크핸드 · 오른손", "중펜 · 왼손" };
         bool HasFormat => Modes[mode].kind == Kind.Solo || Modes[mode].kind == Kind.Watch;
 
         public void OpenGym(DayResult result = null)
@@ -240,8 +245,8 @@ namespace TableTennis
             var used = new Dictionary<string, int>(); // the two automatic players take turns through the same list
             // The automatic match has to show all three rubbers, so the two never start with the same one.
             var made = new Match(random, new[] { watch ? theirs.speed : 1, theirs.speed }, new[] { watch ? theirs.reaction : .12, theirs.reaction }, Formats[format], false,
-                new[] { Rubber.Tension, watch ? Rubber.Tacky : Rubber.Tension });
-            Play(made, watch ? new Cpu(0, theirs, random, used) : null, new Cpu(1, theirs, random, used), m.kind == Kind.Solo && m.level == 0 ? .85 : theirs.tempo, watch ? "빨강" : "나", watch ? "파랑" : "상대");
+                new[] { Rubber.Tension, watch ? Rubber.Tacky : Rubber.Tension }, new[] { Style.Shakehand, rival });
+            Play(made, watch ? new Cpu(0, theirs, random, used) : null, new Cpu(1, theirs, random, used), m.kind == Kind.Solo && m.level == 0 ? .85 : theirs.tempo, watch ? "빨강" : "나", watch ? "파랑" : rival == Style.LeftPenhold ? "중펜" : "상대");
             shown.Clear();
             seat = seatPoints = 0;
         }
@@ -520,10 +525,12 @@ namespace TableTennis
             if (!started)
             {
                 int row = -1, turn = p.Across;
-                var spot = hud.Pointed(Modes.Length, ref row, ref turn);
+                bool swap = p.view;
+                var spot = hud.Pointed(Modes.Length, ref row, ref turn, ref swap);
                 mode = row >= 0 ? row : (mode + p.Down + Modes.Length) % Modes.Length;
                 if (HasFormat) format = (format + turn + 3) % 3;
-                if (row >= 0 || p.Down != 0 || turn != 0) ShowMenu();
+                if (swap && HasFormat && row < 0) rival = rival == Style.Shakehand ? Style.LeftPenhold : Style.Shakehand;
+                if (row >= 0 || p.Down != 0 || turn != 0 || swap) ShowMenu();
                 p.go |= spot;
                 if (p.go) Begin();
                 return p.go;

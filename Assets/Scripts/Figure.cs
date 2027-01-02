@@ -10,6 +10,8 @@ namespace TableTennis
     public sealed class Figure : MonoBehaviour
     {
         public int side;
+        /// <summary>Left-handed with a penhold grip. Everything below is worked out for a right hand, and mirrored where it touches the world.</summary>
+        public bool leftPenhold;
         public TextAsset strokes;
         public Transform[] bones; // in the order of Bone
         public Quaternion[] binds; // from the axes of a bone as used here to those of the model
@@ -23,6 +25,7 @@ namespace TableTennis
         public enum Bone { Hips, Spine, Chest, Neck, Head, CollarR, UpperR, ForeR, WristR, HandR, ThighR, ShinR, FootR, ToeR, CollarL, UpperL, ForeL, WristL, HandL, ThighL, ShinL, FootL, ToeL }
         const int Arm = (int)Bone.CollarR, LeftSide = Bone.CollarL - Bone.CollarR;
         const float Upper = .29f, Fore = .26f, Ankle = .08f, Grip = .155f, Collar = .15700f, Thigh = .41030f, Shin = .42020f;
+        const float PenAngle = 55 * Mathf.Deg2Rad, PenAlong = .060f, PenUnder = .022f, PenSide = .036f, PenTip = .085f; // how the blade hangs from a penhold hand, as in racket() of player.py
         const float ToeAhead = .135f, ToeHigh = .025f;
         static readonly Vector3 up = Vector3.up;
         static Vector3 V(float x, float y, float z) => new Vector3(x, y, z);
@@ -42,7 +45,9 @@ namespace TableTennis
         struct Foot { public Vector3 at, from, to; public float t; }
 
         Quaternion Facing => Quaternion.Euler(0, side == 0 ? 0 : 180, 0);
-        Vector3 Local(Vector3 world) => Quaternion.Inverse(Facing) * (world - root);
+        Vector3 Mirror(Vector3 v) => leftPenhold ? V(-v.x, v.y, v.z) : v;
+        Vector3 Out(Vector3 own) => Facing * Mirror(own); // from the player's own axes to the world's
+        Vector3 Local(Vector3 world) => Mirror(Quaternion.Inverse(Facing) * (world - root));
         Move Named(string n) => moves[n];
 
         public void Place(Player p)
@@ -55,8 +60,8 @@ namespace TableTennis
             System.Array.Clear(left, 0, left.Length);
             sinceHit = split = 9; cheer = 0; time = -.75f; lastHitter = null;
             handAt = V(now[Move.Free], now[Move.Free + 1], now[Move.Free + 2]);
-            right.at = right.to = root + Facing * V(now[Move.Right], 0, now[Move.Right + 1]);
-            leftFoot.at = leftFoot.to = root + Facing * V(now[Move.Left], 0, now[Move.Left + 1]);
+            right.at = right.to = root + Out(V(now[Move.Right], 0, now[Move.Right + 1]));
+            leftFoot.at = leftFoot.to = root + Out(V(now[Move.Left], 0, now[Move.Left + 1]));
             right.t = leftFoot.t = 1;
             hipWas = V(now[0], now[1], now[2]);
         }
@@ -133,8 +138,8 @@ namespace TableTennis
             {
                 Change(Named("Serve"), Doing.Serving, -.75f);
                 time = match.phase == Phase.Toss ? (float)(match.tossTime - Tuning.TossTime) : -.75f;
-                ball = Court.At(p.x + dir * 12, p.y + dir * 14, Tuning.TossStrike);
-                goal = Floor(ball.Value) - Facing * Floor(move.meets);
+                ball = Court.At(p.x + match.ForehandOf(side) * 12, p.y + dir * 14, Tuning.TossStrike);
+                goal = Floor(ball.Value) - Out(Floor(move.meets));
             }
             else if (meet != null && meet.handOnly)
             {
@@ -162,7 +167,7 @@ namespace TableTennis
                 var b = match.ball; double soonHit = p.pressedAt == null ? 0 : System.Math.Max(0, System.Math.Max(p.pressedAt.Value + Tuning.Lead, (flick ? meet.flickAt : meet.at) - Tuning.Hold) - match.clock);
                 if (p.pressedAt != null && soonHit < .06) ball = Court.At(b.x + b.vx * soonHit, b.y + b.vy * soonHit, b.z + b.vz * soonHit); // early or late: not where it was to be met
                 else ball = flick ? Court.At(meet.flick.x, meet.flick.y, meet.flick.z) : Court.At(meet.x, meet.y, meet.z);
-                goal = Floor(ball.Value) - Facing * Floor(move.meets);
+                goal = Floor(ball.Value) - Out(Floor(move.meets));
                 if (!flick) goal += Vector3.ClampMagnitude(Court.Floor(p.x, p.y) - Court.Floor(meet.standX, meet.standY), 1.5f); // as far as the legs have come
                 if (mayFlick) goal = Vector3.Lerp(goal, new Vector3(goal.x, 0, -dir * 1.6f), .8f);
             }
@@ -220,7 +225,7 @@ namespace TableTennis
         /// <summary>A foot stays planted until the body has moved off it, then steps, one at a time unless in a hurry.</summary>
         void Step(ref Foot f, Vector3 rest, Foot other, float dt)
         {
-            var home = root + Facing * rest + Vector3.ClampMagnitude(new Vector3(rootSpeed.x, 0, rootSpeed.z) * .09f, .22f);
+            var home = root + Out(rest) + Vector3.ClampMagnitude(new Vector3(rootSpeed.x, 0, rootSpeed.z) * .09f, .22f);
             if (f.t >= 1)
             {
                 float off = (home - f.at).magnitude;
@@ -249,7 +254,12 @@ namespace TableTennis
 
         public static Quaternion Axes(Vector3 along, Vector3 hint) => Quaternion.LookRotation(Vector3.ProjectOnPlane(hint, along), along);
 
-        void Put(Bone b, Vector3 at, Vector3 along, Vector3 hint) => bones[(int)b].SetPositionAndRotation(root + Facing * at, Facing * Axes(along, hint) * binds[(int)b]);
+        void Put(Bone b, Vector3 at, Vector3 along, Vector3 hint)
+        {
+            int i = (int)b;
+            if (leftPenhold && i >= Arm) i += i < Arm + LeftSide ? LeftSide : -LeftSide;
+            bones[i].SetPositionAndRotation(root + Out(at), Facing * Axes(Mirror(along), Mirror(hint)) * binds[i]);
+        }
 
         static Vector3 Bend(Vector3 a, ref Vector3 b, float first, float second, Vector3 hint)
         {
@@ -296,7 +306,15 @@ namespace TableTennis
             var blade = N(Move.Racket);
             var tip = N(Move.Racket + 3).normalized;
             var face = Vector3.ProjectOnPlane(N(Move.Racket + 6), tip).normalized;
-            var wristR = blade - tip * Grip - face * .030f;
+            Vector3 handAlong = tip, palmTo = face, toBlade = tip * Grip + face * .030f;
+            if (leftPenhold)
+            {
+                var under = Vector3.Cross(tip, face);
+                handAlong = tip * Mathf.Cos(PenAngle) - under * Mathf.Sin(PenAngle);
+                palmTo = tip * Mathf.Sin(PenAngle) + under * Mathf.Cos(PenAngle);
+                toBlade = handAlong * PenAlong + palmTo * PenUnder + face * PenSide + tip * PenTip;
+            }
+            var wristR = blade - toBlade;
             float yaw = now[Move.Chest], lean = now[Move.Chest + 1], tilt = now[Move.Chest + 2];
             Vector3 cu, cf, cr, p;
             for (int pass = 0; ; pass++)
@@ -338,7 +356,7 @@ namespace TableTennis
                 var d = (wrist - elbow).normalized;
                 var back = -Vector3.ProjectOnPlane(pole, d).normalized;
                 Vector3 along, inner;
-                if (s > 0) { along = tip; inner = face; }
+                if (s > 0) { along = handAlong; inner = palmTo; }
                 else if (palm) { along = V(.35f, 0, 1).normalized; inner = up; }
                 else { along = (d * .8f + cf * .5f - up * .1f).normalized; inner = cr * .9f - up * .45f + cf * .1f; }
                 var flat = Vector3.ProjectOnPlane(Vector3.ProjectOnPlane(inner, along), d);
@@ -349,7 +367,7 @@ namespace TableTennis
                 Put(Bone.ForeR + o, elbow, d, half);
                 Put(Bone.WristR + o, elbow + d * (Fore * .5f), d, half * .35f + flat);
                 Put(Bone.HandR + o, wrist, along, inner);
-                if (s > 0) Blade = root + Facing * (wrist + tip * Grip + face * .030f);
+                if (s > 0) Blade = root + Out(wrist + toBlade);
 
                 var ankle = s > 0 ? ankleR : ankleL; var toe = s > 0 ? toeR : toeL; var ahead = s > 0 ? aheadR : aheadL; float heel = s > 0 ? heelR : heelL;
                 var socket = hip + pr * (s * .095f) - pu * .03f;

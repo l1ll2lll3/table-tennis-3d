@@ -132,7 +132,46 @@ SERVING = stroke(SERVE,
 ALL = dict(ForehandDrive=FOREHAND, ForehandLoop=LOOP, ForehandSmash=SMASH, ForehandCut=FOREHAND_CUT, ForehandChop=FOREHAND_CHOP, ForehandLob=FOREHAND_LOB, ForehandSide=FOREHAND_SIDE,
            BackhandDrive=BACKHAND, BackhandCut=BACKHAND_CUT, BackhandChop=BACKHAND_CHOP, BackhandLob=BACKHAND_LOB, Flick=FLICK, Serve=SERVING, Ready=still(READY), Idle=still(IDLE), Cheer=still(CHEER))
 
-def text():
+# ---------------------------------------------------------------- Chinese penhold
+# The same strokes with the blade hanging from the hand. Written for a right hand too: the game mirrors the left-handed player.
+# Ready stance, forehand and the use of the back of the blade follow enlarged pictures of a real match; the rest is turned from the strokes above.
+import math
+def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+def dot(a, b): return sum(x * y for x, y in zip(a, b))
+def unit(a): l = math.sqrt(dot(a, a)); return tuple(x / l for x in a)
+def hang(racket, most):
+    """The blade turned in its own plane until it hangs, by at most so many degrees. Where it is and looks stays the same."""
+    at, tip, face = racket[:3], unit(racket[3:6]), racket[6:]
+    face = unit(tuple(f - t * dot(face, tip) for f, t in zip(face, tip))); side = cross(face, tip)
+    low = math.atan2(-side[1], -tip[1]); steep = min(1, math.hypot(side[1], tip[1]) * 2)     # no way is down when the blade lies flat
+    a = max(-math.radians(most), min(math.radians(most), low * .9)) * steep
+    if abs(low) > 2.6: a *= (math.pi - abs(low)) / (math.pi - 2.6)
+    return (*at, *(round(t * math.cos(a) + s * math.sin(a), 3) for t, s in zip(tip, side)), *(round(f, 3) for f in face))
+def penhold(m, most=45, **other):
+    new = {c: list(keys) for c, keys in m.items()} if 'span' not in m else {c: (list(k) if c != 'span' else k) for c, k in m.items()}
+    new['racket'] = [(k[0], *hang(k[1:], most)) for k in m['racket']]
+    for c, keys in other.items(): new[c] = [new[c][0], *keys, new[c][-1]]
+    for c in SIZE:
+        for i in (0, -1):
+            if tuple(m[c][i][1:]) == tuple(READY[c]): new[c][i] = (new[c][i][0], *PEN_READY[c])
+    return new
+PEN_READY = {**READY, **dict(hips=(0, .73, -.13), chest=(0, 43, 0), racket=(.10, .84, .48, -.12, -.95, .25, -.80, .10, .55), elbow=(.60, -.70, -.45), right=(.42, .00, 0, 20, 8), left=(-.41, .16, 0, 16, 8))}
+# long arm, from behind the knee to over the head, on very wide legs
+WIDE = dict(right=[(-.60, .44, .00, 0, 26, 14), (-.45, .49, -.10, 0, 38, 8), (-.33, .51, -.13, 0, 48, 0), (-.13, .51, -.13, 0, 44, 6), (0, .50, -.13, 0, 26, 28), (.12, .48, -.08, 0, 4, 46), (.25, .46, -.03, 0, 0, 36), (.50, .43, .00, 0, 12, 12)],
+            left=[(-.33, -.43, .24, 0, 14, 18), (-.16, -.43, .24, 0, 8, 12), (0, -.43, .24, 0, 0, 0), (.25, -.43, .24, 0, -6, 0), (.50, -.42, .19, 0, 6, 4)])
+PEN_FOREHAND = penhold(FOREHAND, 42,
+    hips=[(-.45, .08, .67, -.14), (-.24, .15, .585, -.16), (-.10, .09, .61, -.12), (0, .00, .69, -.05), (.10, -.07, .76, .00), (.22, -.10, .775, .01), (.45, -.03, .74, -.07)],
+    **WIDE)
+PEN_FOREHAND['racket'] = [PEN_FOREHAND['racket'][0], *[(t, *hang(k, 42)) for t, *k in (
+    (-.48, .46, .68, .12, .50, -.25, .75, -.55, -.15, .5), (-.28, .68, .42, -.40, .60, -.66, -.35, .45, -.30, .80), (-.17, .73, .38, -.36, .62, -.72, -.32, .35, -.38, .80),
+    (-.07, .76, .60, .04, .82, -.56, -.05, .12, -.42, .90), (0, .64, .95, .45, .94, -.12, .30, -.10, -.42, .91), (.06, .46, 1.29, .62, .55, .36, .75, -.55, -.55, .62),
+    (.14, .12, 1.60, .54, -.10, .78, .60, -.80, -.55, .25), (.23, -.06, 1.72, .36, -.40, .88, .24, -.80, -.55, .05), (.46, .04, 1.20, .50, -.25, .40, .80, -.92, -.25, 0))], PEN_FOREHAND['racket'][-1]]
+# the back of the blade: the elbow stays in front, the forearm unrolls from the belly
+PEN_BACKHAND = penhold(BACKHAND, 50)
+PENHOLD = {n: penhold(m) for n, m in ALL.items()}
+PENHOLD.update(ForehandDrive=PEN_FOREHAND, ForehandLoop=penhold(LOOP, 42, **WIDE), ForehandSmash=penhold(SMASH, 30, **WIDE), BackhandDrive=PEN_BACKHAND, Ready=still(PEN_READY))
+
+def text(ALL):
     """One line a key: the channel, the time, the values. '#' begins a stroke."""
     out = []
     for n, m in ALL.items():

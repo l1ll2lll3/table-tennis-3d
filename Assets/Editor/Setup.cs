@@ -37,7 +37,10 @@ public static class Setup
         var game = new GameObject("Game").AddComponent<Game>();
         game.net = net;
         game.near = Person(0, new Color(.80f, .07f, .09f), new Color(.86f, .64f, .50f), new Color(.05f, .035f, .03f));
-        game.far = Person(1, new Color(.05f, .24f, .72f), new Color(.80f, .58f, .44f), new Color(.10f, .06f, .035f));
+        Color blue = new Color(.05f, .24f, .72f), skin = new Color(.80f, .58f, .44f), hair = new Color(.10f, .06f, .035f);
+        game.farShakehand = Person(1, blue, skin, hair);
+        game.farPenhold = Person(1, blue, skin, hair, true);
+        game.farPenhold.gameObject.SetActive(false);
         Ball(game);
         game.sounds = new GameObject("Sounds").AddComponent<Sounds>();
         game.hud = new GameObject("Hud").AddComponent<Hud>();
@@ -387,12 +390,13 @@ public static class Setup
     // ---- the players
 
     /// <summary>The body made in Blender (Blender/player.py), in the colours of this side.</summary>
-    static Figure Person(int side, Color shirt, Color skinTone, Color hairTone)
+    static Figure Person(int side, Color shirt, Color skinTone, Color hairTone, bool penhold = false)
     {
-        string who = side == 0 ? "Near player" : "Far player", key = side == 0 ? "near" : "far";
+        string who = side == 0 ? "Near player" : penhold ? "Far player, penhold" : "Far player", key = side == 0 ? "near" : "far";
         var f = new GameObject(who).AddComponent<Figure>();
         f.side = side;
-        f.strokes = AssetDatabase.LoadAssetAtPath<TextAsset>("Assets/Art/Strokes.txt");
+        f.leftPenhold = penhold;
+        f.strokes = AssetDatabase.LoadAssetAtPath<TextAsset>(penhold ? "Assets/Art/StrokesPenhold.txt" : "Assets/Art/Strokes.txt");
         var colours = new System.Collections.Generic.Dictionary<string, Material>
         {
             ["Shirt"] = Mat("Shirt " + key, shirt, .18f), ["Trim"] = Mat("Trim", new Color(.92f, .92f, .92f), .2f), ["Shorts"] = Mat("Shorts", new Color(.025f, .027f, .035f), .2f),
@@ -400,7 +404,8 @@ public static class Setup
             ["Sole"] = Mat("Dark", new Color(.02f, .02f, .025f), .6f), ["Eye"] = Mat("Dark", new Color(.02f, .02f, .025f), .6f), ["Racket wood"] = Mat("Racket wood", new Color(.62f, .42f, .22f), .4f),
             ["Rubber red"] = Mat("Rubber red", new Color(.72f, .03f, .03f), .5f), ["Rubber black"] = Mat("Rubber black", new Color(.02f, .02f, .022f), .5f),
         };
-        const string path = "Assets/Art/Player.fbx";
+        if (penhold) (colours["Rubber red"], colours["Rubber black"]) = (colours["Rubber black"], colours["Rubber red"]); // black in front, red behind
+        string path = penhold ? "Assets/Art/PlayerLeft.fbx" : "Assets/Art/Player.fbx";
         var import = (ModelImporter)AssetImporter.GetAtPath(path);
         if (import.animationType != ModelImporterAnimationType.Generic || !import.bakeAxisConversion || import.importAnimation)
         {

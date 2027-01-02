@@ -1,6 +1,6 @@
 """Builds the player (skin, clothes, skeleton), and bakes the movements of strokes.py so that they can be looked at in Blender.
 The game reads the same movements from Strokes.txt and bends the same skeleton with the same sums (Figure.cs).
-blender -b --factory-startup -P Blender/player.py -- Assets/Art [OUT.blend]   writes Player.fbx and Strokes.txt there
+blender -b --factory-startup -P Blender/player.py -- Assets/Art [OUT.blend]   writes Player.fbx, PlayerLeft.fbx (left-handed, Chinese penhold) and both lists of movements there
 Places are written the way the game has them: x = the player's own right, y = up, z = toward the net, metres, seconds from contact."""
 import bpy, math, sys
 from mathutils import Vector as Vec, Matrix
@@ -21,6 +21,7 @@ def turned(yaw, lean=0, tilt=0):
     return (up * math.cos(t) + right * math.sin(t)).normalized(), f, (right * math.cos(t) - up * math.sin(t)).normalized()
 
 UPPER, FORE, THIGH, SHIN, ANKLE, GRIP = .29, .26, .44, .42, .08, .155
+PEN = math.radians(55)                                   # penhold: how far the blade hangs down from the line of the hand
 HIP, WAIST, CHEST, TOP = .94, .17, .36, .50               # heights: of the hips, then above them
 
 # ---------------------------------------------------------------- shapes
@@ -99,7 +100,7 @@ for n in 'RL':
     PARENT.update({'Collar' + n: 'Chest', 'Upper' + n: 'Collar' + n, 'Fore' + n: 'Upper' + n, 'Wrist' + n: 'Fore' + n, 'Hand' + n: 'Wrist' + n,
                    'Thigh' + n: 'Hips', 'Shin' + n: 'Thigh' + n, 'Foot' + n: 'Shin' + n, 'Toe' + n: 'Foot' + n})
 
-def body():
+def body(pen=False):
     skin, cloth, trim = paint('Skin', (.62, .36, .24), .55), paint('Shirt', (.62, .03, .03), .7), paint('Trim', (.85, .85, .85), .6)
     short, hair, shoe, sole, dark = paint('Shorts', (.018, .02, .03), .75), paint('Hair', (.012, .010, .010), .5), paint('Shoe', (.8, .8, .82), .45), paint('Sole', (.5, .05, .05), .6), paint('Eye', (.01, .01, .012), .3)
     hip = V(0, HIP, 0); parts = []
@@ -121,12 +122,18 @@ def body():
         side = d.cross(Z).normalized()                                    # across the palm; the thumb is on the front edge
         for i in range(4):
             k = wr + d * (.086 - abs(i - 1.4) * .004) + side * ((i - 1.5) * .0195); L = (.030, .034, .032, .025)[i]
-            if n == 'R':   # closed round the handle
+            if n == 'R' and pen:   # the forefinger over the front of the blade, the others curled against its back
+                T = side if side.y > 0 else -side; j = i if side.y < 0 else 3 - i          # j: 0 = forefinger
+                if j == 0: path = [k, k + d * .020 + T * .014 + Z * .008, k + d * .022 + T * .024 + Z * .028, k + d * .010 + T * .025 + Z * .046]
+                else:
+                    o = .024 - (k - wr).dot(T); path = [k, k + d * L * .9 + Z * .012, k + d * L * 1.0 + Z * .038 + T * (o * .6), k + d * L * .75 + Z * .060 + T * o]
+            elif n == 'R':   # closed round the handle
                 p1 = k + d * L * .8 + Z * .020; p2 = p1 - d * .012 + Z * .020; path = [k, p1, p2, p2 - d * .020 - Z * .002]
             else: path = [k, k + d * L + Z * .004, k + d * L * 1.8 + Z * .013, k + d * L * 2.4 + Z * .025]
             flesh += finger(path, .0088)
         t = wr + d * .022 + side * (.030 if side.y > 0 else -.030)
         up = side if side.y > 0 else -side
+        if n == 'R' and pen: flesh += finger([t, t + d * .012 + up * .022 + Z * .014, t + d * .026 + up * .021 + Z * .036], .0105); continue
         flesh += finger([t, t + d * .030 + up * .020 + Z * .008, t + d * .058 + up * (.016 if n == 'R' else .030) + Z * .016], .0105)
     # legs
     for n, s in (('R', 1), ('L', -1)):
@@ -171,14 +178,16 @@ def body():
         parts.append(solid('Sole', [sh_(((-.088, .020, .009, .010, 0), (-.07, .036, .010, .010, 0), (0, .042, .010, .010, .001), (.10, .052, .010, .010, .005), (.16, .050, .010, .010, .003), (.198, .030, .009, .011, 0), (.210, .012, .007, .013, -.002)))], sole, 0))
     return parts
 
-def racket():
+def racket(pen=False):
     """Its own object on the hand, so the game can swap it. At rest: blade along the hand, forehand rubber toward +z."""
-    w, e, _ = REST['HandR']; d = (e - w).normalized(); u = d.cross(Z); c = w + d * GRIP + Z * .030; out = []
-    def disc(r, t, at): return loft([(c + Z * at - Z * t / 2, r * .965, r, u, d), (c + Z * at + Z * t / 2, r * .965, r, u, d)], 44)
+    w, e, _ = REST['HandR']; d = (e - w).normalized(); u = d.cross(Z); c = w + d * GRIP + Z * .030; face = Z; out = []
+    if pen:
+        face = Z.cross(d); hand = d; d = hand * math.cos(PEN) + Z * math.sin(PEN); u = d.cross(face); c = w + hand * .060 + Z * .022 + face * .036 + d * .085
+    def disc(r, t, at): return loft([(c + face * at - face * t / 2, r * .965, r, u, d), (c + face * at + face * t / 2, r * .965, r, u, d)], 44)
     wood, red, black = paint('Racket wood', (.5, .30, .13), .5), paint('Rubber red', (.55, .012, .012), .4), paint('Rubber black', (.012, .012, .014), .4)
     out.append(solid('Blade', [disc(.079, .007, 0)], wood, 0))
     out.append(solid('Forehand', [disc(.0765, .004, .0055)], red, 0)); out.append(solid('Backhand', [disc(.0765, .004, -.0055)], black, 0))
-    out.append(solid('Handle', [tube(c - d * .062, c - d * .168, [(0, .024, .005, 0), (.16, .016, .010, 0), (.6, .0135, .011, 0), (1, .017, .0125, 0)])], wood, 0))
+    out.append(solid('Handle', [tube(c - d * .062, c - d * (.148 if pen else .168), [(0, .024, .005, 0), (.16, .016, .010, 0), (.6, .0135, .011, 0), (1, .017, .0125, 0)])], wood, 0))
     for o in out:
         for p in o.data.polygons: p.use_smooth = False
     return out
@@ -323,23 +332,33 @@ def bake(arm, M, name, fps=60):
     print('stroke', name, 'frames', N + 1, 'farthest a hand or foot falls short (m): %.3f' % worst)
     return act, N
 
-def build():
+def mirrored(o):
+    """Left becomes right, so that the racket is in the left hand."""
+    for v in o.data.vertices: v.co.x = -v.co.x
+    o.data.flip_normals()
+    for g in o.vertex_groups:
+        if g.name[-1] in 'RL' and g.name[:-1] in ('Collar', 'Upper', 'Fore', 'Wrist', 'Hand', 'Thigh', 'Shin', 'Foot', 'Toe'): g.name = '_' + g.name
+    for g in o.vertex_groups:
+        if g.name[0] == '_': g.name = g.name[1:-1] + ('L' if g.name[-1] == 'R' else 'R')
+
+def build(pen=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    parts = body(); mesh = join(parts, 'Body'); r = join(racket(), 'Racket')
+    parts = body(pen); mesh = join(parts, 'Body'); r = join(racket(pen), 'Racket')
     arm = skeleton(); weigh(mesh, arm)
     m = r.modifiers.new('Armature', 'ARMATURE'); m.object = arm; r.parent = arm
     r.vertex_groups.new(name='HandR').add(range(len(r.data.vertices)), 1, 'REPLACE')
+    if pen: mirrored(mesh); mirrored(r)
     print('faces', len(mesh.data.polygons), len(r.data.polygons))
     return arm, mesh, r
 
 if __name__ == '__main__':
     args = sys.argv[sys.argv.index('--') + 1:]
-    import os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from strokes import ALL, text
-    arm, mesh, r = build()
-    arm.data.pose_position = 'REST'
-    bpy.ops.export_scene.fbx(filepath=args[0] + '/Player.fbx', object_types={'ARMATURE', 'MESH'}, add_leaf_bones=False, bake_anim=False, mesh_smooth_type='OFF', use_mesh_modifiers=False, apply_scale_options='FBX_SCALE_ALL')
+    import os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); from strokes import ALL, PENHOLD, text
+    def export(name): bpy.ops.export_scene.fbx(filepath=args[0] + '/' + name, object_types={'ARMATURE', 'MESH'}, add_leaf_bones=False, bake_anim=False, mesh_smooth_type='OFF', use_mesh_modifiers=False, apply_scale_options='FBX_SCALE_ALL')
+    arm, mesh, r = build(True); arm.data.pose_position = 'REST'; export('PlayerLeft.fbx')
+    arm, mesh, r = build(); arm.data.pose_position = 'REST'; export('Player.fbx')
     arm.data.pose_position = 'POSE'
-    open(args[0] + '/Strokes.txt', 'w').write(text())
+    open(args[0] + '/Strokes.txt', 'w').write(text(ALL)); open(args[0] + '/StrokesPenhold.txt', 'w').write(text(PENHOLD))
     for name, M in ALL.items(): act, N = bake(arm, M, name); act.use_fake_user = True
     s = bpy.context.scene; s.render.fps = 60; s.frame_start = 0; s.frame_end = N
     if len(args) > 1: bpy.ops.wm.save_as_mainfile(filepath=args[1])

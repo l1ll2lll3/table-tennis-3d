@@ -36,7 +36,7 @@ namespace TableTennis
         [Tooltip("Has to hold Korean: a web page cannot use the fonts of the computer.")] public Font font;
         GameObject score, menu;
         public RectTransform Canvas => canvas;
-        Text points0, points1, games, message, note, hint, formatText, menuText, name0, name1, count;
+        Text points0, points1, games, message, note, hint, formatText, rivalText, menuText, name0, name1, count;
         readonly Panel[] panels = new Panel[2];
         Image serve0, serve1, barBack, bar, flash;
         readonly Text[] shots = new Text[2];
@@ -91,7 +91,8 @@ namespace TableTennis
             menu = m.gameObject;
             Words(m, "탁구", 90, new Vector2(0, 450), Color.white);
             rowBack = Box(m, Vector2.zero, new Vector2(620, RowHeight), new Color(1, .89f, .47f, .2f), .5f);
-            formatText = Words(m, "", 32, new Vector2(0, -268), new Color(1, .9f, .5f));
+            formatText = Words(m, "", 32, new Vector2(FormatX, -268), new Color(1, .9f, .5f));
+            rivalText = Words(m, "", 32, new Vector2(RivalX, -268), new Color(1, .9f, .5f));
             menuText = Words(m, "", 29, new Vector2(0, -165), Color.white);
             Box(m, StartAt, StartSize, new Color(1, .89f, .47f, .95f), .5f);
             var go = Words(m, "시작", 46, StartAt, new Color(.1f, .1f, .16f));
@@ -148,15 +149,17 @@ namespace TableTennis
 
         const float RowHeight = 62, RowTop = 345;
         static readonly Vector2 StartAt = new Vector2(0, -362), StartSize = new Vector2(360, 92);
+        const float FormatX = -330, RivalX = 190;
         static float RowAt(int n) => RowTop - n * RowHeight;
 
-        public void Menu(string[] names, int on, string format, string about)
+        public void Menu(string[] names, int on, string format, string rival, string about)
         {
             menu.SetActive(true);
             rows ??= names.Select((x, n) => Words((RectTransform)menu.transform, x, 36, new Vector2(0, RowAt(n)), Color.white)).ToArray();
             for (int n = 0; n < rows.Length; n++) rows[n].color = n == on ? Ui.Gold : Color.white;
             rowBack.rectTransform.anchoredPosition = new Vector2(0, RowAt(on));
             formatText.text = format == "" ? "" : $"◀  {format}  ▶";
+            rivalText.text = rival == "" ? "" : $"상대: {rival}  <size=24>({(Application.isMobilePlatform ? "눌러서" : "C로")} 바꾸기)</size>";
             menuText.text = about;
         }
 
@@ -170,13 +173,14 @@ namespace TableTennis
             return true;
         }
 
-        /// <summary>What was clicked in the menu: a row, a turn of the format, or (true) the start button.</summary>
-        public bool Pointed(int count, ref int row, ref int turn)
+        /// <summary>What was clicked in the menu: a row, a turn of the format, the other opponent, or (true) the start button.</summary>
+        public bool Pointed(int count, ref int row, ref int turn, ref bool swap)
         {
             if (!Tapped(out var at)) return false;
             if (Mathf.Abs(at.x) < 310)
                 for (int n = 0; n < count; n++) if (Mathf.Abs(at.y - RowAt(n)) <= RowHeight / 2) row = n;
-            if (Mathf.Abs(at.y + 268) < 36 && Mathf.Abs(at.x) < 260) turn = at.x < 0 ? -1 : 1;
+            if (Mathf.Abs(at.y + 268) < 36 && Mathf.Abs(at.x - FormatX) < 190) turn = at.x < FormatX ? -1 : 1;
+            if (Mathf.Abs(at.y + 268) < 36 && Mathf.Abs(at.x - RivalX) < 300) swap = true;
             return Mathf.Abs(at.x - StartAt.x) < StartSize.x / 2 && Mathf.Abs(at.y - StartAt.y) < StartSize.y / 2;
         }
 

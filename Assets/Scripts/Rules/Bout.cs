@@ -94,7 +94,7 @@ namespace TableTennis
         protected override int PickSide(Match match)
         {
             int hand = target == Target.Fore ? 1 : target == Target.Back ? -1 : 0;
-            int way = hand != 0 ? hand * Match.DirOf(1 - side) : Any(-1, 1);
+            int way = hand != 0 ? hand * match.ForehandOf(1 - side) : Any(-1, 1);
             return random() < Aimed ? way : -way;
         }
 

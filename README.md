@@ -21,6 +21,7 @@
 
 - **처음이에요 · 따라 하기**: 공이 멈춰서 기다려 주는 첫 연습. 한 번 마치면 다음부터는 1인 · 쉬움이 먼저 골라져 있습니다.
 - **1인** 쉬움(원래보다 느리고, 누르고 뗄 때를 알려 줌) · 보통 · 어려움
+- 1인 경기와 자동(관전)에서는 상대를 쉐이크핸드(오른손)와 중펜(왼손) 중에서 고를 수 있습니다.
 - **육성 · 평소 연습**: 초보 선수를 키웁니다. 연습, 연습 시합, 리그전, 대회, 달리기, 쉬기. 이 브라우저에 저장되며, 도트 탁구에서 키운 선수와는 따로입니다.
 - **자동 (관전)**: 컴퓨터끼리 모든 타법과 서브, 러버 세 가지를 보여 줍니다. C로 카메라를 바꿉니다.
 - **스핀 연습**: 숫자 키로 고른 서브만 받습니다.
@@ -47,7 +48,8 @@ Unity Hub에서 이 폴더를 열고 `Assets/Main.unity`를 연 뒤 ▶를 누�
 - `Court.cs`: 규칙의 좌표를 실제 크기 탁구대로 바꿉니다.
 - `Figure.cs`: 선수의 움직임. Blender에서 만든 동작(`Assets/Art/Strokes.txt`, 읽기는 `Moves.cs`)을 공이 오는 때와 자리에 맞추고, 발은 바닥에 디딘 채 걸음으로 옮깁니다.
 - `Blender/player.py`, `Blender/strokes.py`: 선수의 몸과 타법 12가지의 동작. 고친 뒤 `blender -b --factory-startup -P Blender/player.py -- "$PWD/Assets/Art"`로 `Player.fbx`와 `Strokes.txt`를 다시 만듭니다. 뒤에 `.blend` 이름을 하나 더 주면 Blender에서 열어 볼 수 있습니다. 포핸드 드라이브의 자세는 실제 경기 장면을 보고 잡았고, 나머지는 일반적인 기술대로 잡은 것입니다(측정값 아님).
-- `Assets/Editor/Look.cs`: 메뉴 `Table Tennis/Look At Strokes`. 경기를 돌려 라켓이 공에 얼마나 정확히 닿는지 재고, 타법마다 사진을 `Build-look`에 남깁니다.
+- 왼손 중펜 선수: 1인 경기와 관전에서 상대로 고릅니다(메뉴에서 C, 또는 눌러서). 규칙은 `Style.LeftPenhold`(포핸드로 더 넓게 받음), 몸은 `PlayerLeft.fbx`, 동작은 `StrokesPenhold.txt`이며 같은 Blender 명령으로 함께 만들어집니다. 준비 자세와 포핸드, 뒷면 백핸드는 실제 경기 장면을 보고 잡았고, 나머지는 쉐이크핸드 동작에서 라켓을 아래로 늘어뜨린 것입니다.
+- `Assets/Editor/Look.cs`: 메뉴 `Table Tennis/Look At Strokes`(중펜은 `Look At Penhold`). 경기를 돌려 라켓이 공에 얼마나 정확히 닿는지 재고, 타법마다 사진을 `Build-look`에 남깁니다.
 - `Assets/Editor/Setup.cs`: 메뉴 `Table Tennis/Build Scene`으로 장면을 새로 만듭니다. **장면을 손으로 고친 것은 지워집니다.**
 
 ## 실제와 다른 것
